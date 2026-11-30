@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -117,7 +118,19 @@ class ChannelService {
     return File('${dir.path}/channel_state.json');
   }
 
-  static Future<Map<String, dynamic>> _readState() async {
+  /// B18：channel_state.json 读写串行异步锁，避免 fetch() 与 markSeen()/dismiss() 交错覆盖
+  static Future<void> _stateLock = Future<void>.value();
+
+  static Future<T> _withStateLock<T>(Future<T> Function() action) {
+    final prev = _stateLock;
+    final completer = Completer<void>();
+    _stateLock = completer.future;
+    return prev.then((_) => action()).whenComplete(() {
+      if (!completer.isCompleted) completer.complete();
+    });
+  }
+
+  static Future<Map<String, dynamic>> _readStateUnlocked() async {
     try {
       final f = await _stateFile();
       if (!await f.exists()) return {};
@@ -128,25 +141,31 @@ class ChannelService {
     }
   }
 
-  static Future<void> _writeState(Map<String, dynamic> state) async {
+  static Future<void> _writeStateUnlocked(Map<String, dynamic> state) async {
     try {
       final f = await _stateFile();
-      await f.writeAsString(jsonEncode(state));
+      // B18：先写临时文件并 flush，再原子 rename 覆盖目标文件，避免中途被杀损坏状态文件
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(jsonEncode(state), flush: true);
+      await tmp.rename(f.path);
     } catch (_) {
-      // 状态存不下只是少点记忆，不能影响功能
+      // 状态存不下只是少点记忆，不影响功能
     }
   }
 
   /// 缓存中的通道内容（离线/首屏先用它垫着）
-  static Future<ChannelInfo?> cached() async {
-    final state = await _readState();
-    final raw = state['cache'] as String?;
-    return raw == null ? null : parseChannel(raw);
-  }
+  static Future<ChannelInfo?> cached() => _withStateLock(() async {
+        final state = await _readStateUnlocked();
+        final raw = state['cache'] as String?;
+        return raw == null ? null : parseChannel(raw);
+      });
 
   /// 拉取最新通道内容并写缓存；失败返回缓存，都没有返回 null
   static Future<ChannelInfo?> fetch() async {
-    final state = await _readState();
+    // 网络请求不占状态锁：拉取完成后再在锁内重读最新状态并合并写入，
+    // 防止覆盖网络耗时期间发生的 markSeen / dismiss 写入 (B18)
+    String? fetchedRaw;
+    ChannelInfo? fetchedInfo;
     // client 声明在 try 外、构造在 try 内：构造本身也可能抛
     // （如测试环境阻断 HttpClient 创建），必须同样静默回退缓存
     HttpClient? client;
@@ -161,10 +180,8 @@ class ChannelService {
             .timeout(const Duration(seconds: 8));
         final info = parseChannel(raw);
         if (info != null) {
-          state['cache'] = raw;
-          state['lastCheckAt'] = DateTime.now().millisecondsSinceEpoch;
-          await _writeState(state);
-          return info;
+          fetchedRaw = raw;
+          fetchedInfo = info;
         }
       }
     } catch (_) {
@@ -172,33 +189,43 @@ class ChannelService {
     } finally {
       client?.close();
     }
-    final raw = state['cache'] as String?;
-    return raw == null ? null : parseChannel(raw);
+
+    if (fetchedRaw != null && fetchedInfo != null) {
+      await _withStateLock(() async {
+        final state = await _readStateUnlocked();
+        state['cache'] = fetchedRaw;
+        state['lastCheckAt'] = DateTime.now().millisecondsSinceEpoch;
+        await _writeStateUnlocked(state);
+      });
+      return fetchedInfo;
+    }
+    return cached();
   }
 
   /// 是否该做一次静默检查（距上次成功拉取超过 20 小时）
-  static Future<bool> shouldSilentCheck() async {
-    final state = await _readState();
-    final last = state['lastCheckAt'] as int? ?? 0;
-    return DateTime.now().millisecondsSinceEpoch - last >
-        const Duration(hours: 20).inMilliseconds;
-  }
+  static Future<bool> shouldSilentCheck() => _withStateLock(() async {
+        final state = await _readStateUnlocked();
+        final last = state['lastCheckAt'] as int? ?? 0;
+        return DateTime.now().millisecondsSinceEpoch - last >
+            const Duration(hours: 20).inMilliseconds;
+      });
 
-  static Future<Set<String>> _idSet(String key) async {
-    final state = await _readState();
-    final list = state[key];
-    return list is List ? list.whereType<String>().toSet() : {};
-  }
+  static Future<Set<String>> _idSet(String key) => _withStateLock(() async {
+        final state = await _readStateUnlocked();
+        final list = state[key];
+        return list is List ? list.whereType<String>().toSet() : {};
+      });
 
-  static Future<void> _addIds(String key, Iterable<String> ids) async {
-    final state = await _readState();
-    final cur = state[key] is List
-        ? (state[key] as List).whereType<String>().toSet()
-        : <String>{};
-    cur.addAll(ids);
-    state[key] = cur.toList();
-    await _writeState(state);
-  }
+  static Future<void> _addIds(String key, Iterable<String> ids) =>
+      _withStateLock(() async {
+        final state = await _readStateUnlocked();
+        final cur = state[key] is List
+            ? (state[key] as List).whereType<String>().toSet()
+            : <String>{};
+        cur.addAll(ids);
+        state[key] = cur.toList();
+        await _writeStateUnlocked(state);
+      });
 
   /// 已读公告 id 集合
   static Future<Set<String>> seenIds() => _idSet('seenIds');
@@ -211,14 +238,15 @@ class ChannelService {
   static Future<void> dismiss(String id) => _addIds('dismissedIds', [id]);
 
   /// 已关闭过更新提示的版本号（同一个新版本只提示到被关掉为止）
-  static Future<int> dismissedVersionCode() async {
-    final state = await _readState();
-    return state['dismissedVersionCode'] as int? ?? 0;
-  }
+  static Future<int> dismissedVersionCode() => _withStateLock(() async {
+        final state = await _readStateUnlocked();
+        return state['dismissedVersionCode'] as int? ?? 0;
+      });
 
-  static Future<void> dismissVersion(int versionCode) async {
-    final state = await _readState();
-    state['dismissedVersionCode'] = versionCode;
-    await _writeState(state);
-  }
+  static Future<void> dismissVersion(int versionCode) =>
+      _withStateLock(() async {
+        final state = await _readStateUnlocked();
+        state['dismissedVersionCode'] = versionCode;
+        await _writeStateUnlocked(state);
+      });
 }

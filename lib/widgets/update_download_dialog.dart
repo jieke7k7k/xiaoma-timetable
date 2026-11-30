@@ -50,6 +50,9 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
   File? _downloadedFile;
   /// 调起安装器重入锁（S3-5）：防「授权回流 + 手动点立即安装」并发重复调起系统安装器
   bool _isTriggeringInstall = false;
+  /// F21①：进度 UI 刷新节流状态（按 ≥100ms 或进度变化 ≥1% 刷新）
+  DateTime? _lastProgressUiAt;
+  int? _lastProgressPercent;
 
   @override
   void initState() {
@@ -82,6 +85,8 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
     if (_phase == _DownloadPhase.downloading) return;
     final generation = ++_downloadGeneration;
     _cancelToken = ApkDownloadCancelToken();
+    _lastProgressUiAt = null;
+    _lastProgressPercent = null;
     setState(() {
       _phase = _DownloadPhase.downloading;
       _errorMessage = null;
@@ -95,6 +100,20 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
         cancelToken: _cancelToken,
         onProgress: (p) {
           if (!mounted || generation != _downloadGeneration) return;
+          final now = DateTime.now();
+          final percent =
+              p.fraction == null ? null : (p.fraction! * 100).floor();
+          final isCompleted =
+              p.totalBytes > 0 && p.receivedBytes >= p.totalBytes;
+          final timeElapsed = _lastProgressUiAt == null ||
+              now.difference(_lastProgressUiAt!) >=
+                  const Duration(milliseconds: 100);
+          final percentAdvanced = percent != null &&
+              (_lastProgressPercent == null ||
+                  (percent - _lastProgressPercent!).abs() >= 1);
+          if (!isCompleted && !timeElapsed && !percentAdvanced) return;
+          _lastProgressUiAt = now;
+          _lastProgressPercent = percent;
           setState(() => _progress = p);
         },
       );
@@ -177,37 +196,38 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
       canPop: _phase != _DownloadPhase.downloading,
       child: AppDialog(
         title: '发现新版本 ${widget.version}',
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (widget.changelog != null && widget.changelog!.trim().isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  widget.changelog!.trim(),
-                  style: theme.textTheme.bodyMedium,
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (widget.changelog != null && widget.changelog!.trim().isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    widget.changelog!.trim(),
+                    style: theme.textTheme.bodyMedium,
+                  ),
                 ),
-              ),
 
-            if (_phase == _DownloadPhase.downloading) ...[
-              LinearProgressIndicator(value: _progress.fraction),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    _progress.percentText ?? '正在下载…',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  Text(
-                    _progress.sizeText,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+              if (_phase == _DownloadPhase.downloading) ...[
+                LinearProgressIndicator(value: _progress.fraction),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      _progress.percentText ?? '正在下载…',
+                      style: theme.textTheme.bodySmall,
                     ),
-                  ),
-                ],
-              ),
+                    Text(
+                      _progress.sizeText,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
             ],
 
             if (_phase == _DownloadPhase.needPermission)
@@ -240,7 +260,8 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
                   color: theme.colorScheme.error,
                 ),
               ),
-          ],
+            ],
+          ),
         ),
         actions: _buildActions(context),
       ),

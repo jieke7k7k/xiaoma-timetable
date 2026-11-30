@@ -1,4 +1,5 @@
 import '../models/course.dart';
+import 'semester_export_helper.dart';
 
 /// 周视图「日 × 节」格子三态解析（纯 Dart，无 Flutter 依赖，可单元测试）
 ///
@@ -70,14 +71,26 @@ class SlotLayout {
     required bool showDimmed,
     required int maxSection,
   }) {
+    if (maxSection < 1) return const [];
     // 第一步：逐节收集，本周课与非本周课分开
     final activeBySection = <int, List<Course>>{};
     final dimmedBySection = <int, List<Course>>{};
     for (final c in dayCourses) {
+      // B40：先过滤完全超出 [1, maxSection] 或起止倒置的课程，再对跨边界课程钳制，
+      // 避免删减节次后 11-12 节课程被挤到第 10 节产生虚假冲突
+      if (c.startSection > maxSection ||
+          c.endSection < 1 ||
+          c.startSection > c.endSection) {
+        continue;
+      }
       final start = c.startSection.clamp(1, maxSection);
       final end = c.endSection.clamp(1, maxSection);
-      if (start > end) continue;
-      final target = c.isActiveInWeek(week) ? activeBySection : dimmedBySection;
+      final isActive = c.isActiveInWeek(week);
+      // B41：过滤无任何有效上课周次的脏数据课程，避免开启「显示非本周课程」后每周置灰渲染
+      if (!isActive && SemesterExportHelper.effectiveWeeksOf(c).isEmpty) {
+        continue;
+      }
+      final target = isActive ? activeBySection : dimmedBySection;
       for (var s = start; s <= end; s++) {
         (target[s] ??= []).add(c);
       }
@@ -159,8 +172,10 @@ List<int> computeDisplayDays(
     List<Course> courses, int week, bool showOther, bool autoCollapse) {
   const all = [1, 2, 3, 4, 5, 6, 7];
   if (!autoCollapse) return all;
-  final visible =
-      showOther ? courses : courses.where((c) => c.isActiveInWeek(week));
+  // B41：showOther 模式下同样过滤永不上课的脏数据，避免阻止周末自动收起
+  final visible = showOther
+      ? courses.where((c) => SemesterExportHelper.effectiveWeeksOf(c).isNotEmpty)
+      : courses.where((c) => c.isActiveInWeek(week));
   if (visible.any((c) => c.dayOfWeek == 6 || c.dayOfWeek == 7)) return all;
   return const [1, 2, 3, 4, 5];
 }

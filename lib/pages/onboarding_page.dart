@@ -49,6 +49,8 @@ class _ImportPath {
 class _OnboardingPageState extends ConsumerState<OnboardingPage> {
   final _controller = PageController();
   int _page = 0;
+  /// F31①：防连点导航锁，避免在 await widget.onDone() 间隙重复 push 页面
+  bool _navigating = false;
 
   /// 5 条导入路径：教务网页抓取 / ICS / 图片识别 / PDF / 手动建课。
   /// 注意没有 Excel——导入页里不存在这个入口（规格第 9 节纠正 1）。
@@ -98,7 +100,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
     (
       Icons.backup_outlined,
       '记得备份',
-      '数据仅保存在本机。\n换机前请于「设置 → 数据管理」导出备份，\n新机上一次恢复即可。',
+      '数据仅保存在本机。\n换机前请于「设置 → 数据备份与换机」导出备份，\n新机上一次恢复即可。',
       '/settings-data',
       '去看数据备份设置',
     ),
@@ -125,28 +127,54 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
 
   /// 直达一条导入路径：**先写标记、再导航**（规格第 3.2 节）
   Future<void> _openPath(_ImportPath path) async {
-    final nav = Navigator.of(context);
-    // 学期 id 必须在写标记之前读：标记一写，根门卫就会换掉本页
-    final semesterId = path.web ? await _currentSemesterId() : null;
-    await widget.onDone();
-    if (path.web && semesterId != null) {
-      nav.push(
-        MaterialPageRoute<void>(
-          builder: (_) => WebImportPage(semesterId: semesterId),
-        ),
-      );
-      return;
+    if (_navigating) return;
+    _navigating = true;
+    try {
+      final nav = Navigator.of(context);
+      // 学期 id 必须在写标记之前读：标记一写，根门卫就会换掉本页
+      final semesterId = path.web ? await _currentSemesterId() : null;
+      await widget.onDone();
+      if (path.web && semesterId != null) {
+        nav.push(
+          MaterialPageRoute<void>(
+            builder: (_) => WebImportPage(semesterId: semesterId),
+          ),
+        );
+        return;
+      }
+      // 全新用户还没有学期（或非网页路径）：退化为进导入页，由它自己的
+      // 「新建学期 → 导入」流程兜住，不在引导页里另造一套建学期流程
+      nav.pushNamed(path.route);
+    } catch (_) {
+      _navigating = false;
+      rethrow;
     }
-    // 全新用户还没有学期（或非网页路径）：退化为进导入页，由它自己的
-    // 「新建学期 → 导入」流程兜住，不在引导页里另造一套建学期流程
-    nav.pushNamed(path.route);
   }
 
   /// 第 2、3 页的直达按钮：同样先写标记再导航
   Future<void> _openSettings(String route) async {
-    final nav = Navigator.of(context);
-    await widget.onDone();
-    nav.pushNamed(route);
+    if (_navigating) return;
+    _navigating = true;
+    try {
+      final nav = Navigator.of(context);
+      await widget.onDone();
+      nav.pushNamed(route);
+    } catch (_) {
+      _navigating = false;
+      rethrow;
+    }
+  }
+
+  /// 跳过 / 开始使用：共用防重入锁避免重复写标记
+  Future<void> _finishOnboarding() async {
+    if (_navigating) return;
+    _navigating = true;
+    try {
+      await widget.onDone();
+    } catch (_) {
+      _navigating = false;
+      rethrow;
+    }
   }
 
   @override
@@ -165,7 +193,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                 style: TextButton.styleFrom(enableFeedback: false),
                 onPressed: () {
                   AppHaptics.tap();
-                  widget.onDone();
+                  _finishOnboarding();
                 },
                 child: const Text('跳过'),
               ),
@@ -257,7 +285,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                 onPressed: () {
                   AppHaptics.tap();
                   if (isLast) {
-                    widget.onDone();
+                    _finishOnboarding();
                   } else {
                     _controller.nextPage(
                       duration: const Duration(milliseconds: 250),

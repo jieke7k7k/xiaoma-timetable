@@ -49,14 +49,18 @@ class ShellTransitionView extends StatelessWidget {
           onNavigateToSchedule: onNavigateToSchedule,
         );
       case ShellTransitionStyle.fadeThroughOfficial:
+        final disableAnimations = MediaQuery.disableAnimationsOf(context);
         return PageTransitionSwitcher(
-          duration: const Duration(milliseconds: 220),
+          duration: disableAnimations
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
           transitionBuilder:
               (
             Widget child,
             Animation<double> primaryAnimation,
             Animation<double> secondaryAnimation,
           ) {
+            if (disableAnimations) return child;
             return FadeThroughTransition(
               animation: primaryAnimation,
               secondaryAnimation: secondaryAnimation,
@@ -131,6 +135,7 @@ class _ParallaxShellBodyState extends State<ParallaxShellBody>
   /// 当前正在进行的切换：旧页 → 新页（相等表示已落定，无切换在途）。
   HomeShellTab _fromTab = HomeShellTab.schedule;
   HomeShellTab _toTab = HomeShellTab.schedule;
+  bool _disableAnimations = false;
 
   // 三个页面实例常驻内存，加上 RepaintBoundary 缓存为 GPU 纹理，动画 0 重建开销
   late final List<Widget> _pages = [
@@ -155,12 +160,35 @@ class _ParallaxShellBodyState extends State<ParallaxShellBody>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    if (_disableAnimations != disableAnimations) {
+      _disableAnimations = disableAnimations;
+      _controller.duration = disableAnimations
+          ? Duration.zero
+          : const Duration(milliseconds: 240);
+      if (disableAnimations && _controller.isAnimating) {
+        _fromTab = widget.currentTab;
+        _toTab = widget.currentTab;
+        _controller.value = 1.0;
+      }
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant ParallaxShellBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.currentTab != widget.currentTab) {
-      _fromTab = oldWidget.currentTab;
-      _toTab = widget.currentTab;
-      _controller.forward(from: 0.0);
+      if (_disableAnimations) {
+        _fromTab = widget.currentTab;
+        _toTab = widget.currentTab;
+        _controller.value = 1.0;
+      } else {
+        _fromTab = oldWidget.currentTab;
+        _toTab = widget.currentTab;
+        _controller.forward(from: 0.0);
+      }
     }
   }
 
@@ -212,6 +240,7 @@ class _ParallaxShellBodyState extends State<ParallaxShellBody>
 
   @override
   Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
@@ -220,7 +249,9 @@ class _ParallaxShellBodyState extends State<ParallaxShellBody>
         // 三页各自的透明度（M3 Emphasized Decelerate 曲线映射）
         final opacities = {
           for (final tab in HomeShellTab.values)
-            tab: Curves.easeOutCubic.transform(_opacityFor(tab, t)),
+            tab: disableAnimations
+                ? (tab == widget.currentTab ? 1.0 : 0.0)
+                : Curves.easeOutCubic.transform(_opacityFor(tab, t)),
         };
 
         return ColoredBox(
@@ -246,10 +277,14 @@ class _ParallaxShellBodyState extends State<ParallaxShellBody>
                       child: Opacity(
                           opacity: opacities[tab]!,
                         child: Transform.translate(
-                            offset: Offset(_dxFor(tab, opacities[tab]!), 0),
+                            offset: disableAnimations
+                                ? Offset.zero
+                                : Offset(_dxFor(tab, opacities[tab]!), 0),
                           child: Transform.scale(
-                              // 微缩放（仅对正在显现的页面做 0.985→1.0）
-                              scale: 0.985 + 0.015 * opacities[tab]!,
+                              // 微缩放（仅对正在显现的页面做 0.985→1.0；移除动画时为 1.0）
+                              scale: disableAnimations
+                                  ? 1.0
+                                  : 0.985 + 0.015 * opacities[tab]!,
                               child: _pages[_tabIndex(tab)],
                           ),
                         ),
@@ -282,6 +317,9 @@ class QuickFadeShellBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 140);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -291,7 +329,7 @@ class QuickFadeShellBody extends StatelessWidget {
             excluding: currentTab != HomeShellTab.today,
             child: AnimatedOpacity(
               opacity: currentTab == HomeShellTab.today ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 140),
+              duration: duration,
               curve: Curves.easeOut,
               // TickerMode 放在 AnimatedOpacity 内部：淡出动效照常完成，
               // 隐藏页内的 MarqueeText 等 Ticker 立即停转（S3-3）
@@ -310,7 +348,7 @@ class QuickFadeShellBody extends StatelessWidget {
             excluding: currentTab != HomeShellTab.schedule,
             child: AnimatedOpacity(
               opacity: currentTab == HomeShellTab.schedule ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 140),
+              duration: duration,
               curve: Curves.easeOut,
               child: TickerMode(
                 enabled: currentTab == HomeShellTab.schedule,
@@ -325,7 +363,7 @@ class QuickFadeShellBody extends StatelessWidget {
             excluding: currentTab != HomeShellTab.settings,
             child: AnimatedOpacity(
               opacity: currentTab == HomeShellTab.settings ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 140),
+              duration: duration,
               curve: Curves.easeOut,
               child: TickerMode(
                 enabled: currentTab == HomeShellTab.settings,

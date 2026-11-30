@@ -26,6 +26,9 @@ class ImportedFont {
   /// 文件扩展名：ttf / otf
   final String ext;
 
+  /// 合法的导入字体 id 仅允许 imp_ 前缀加字母/数字/下划线/短横线，禁止路径字符（B10）
+  static final RegExp validIdReg = RegExp(r'^imp_[A-Za-z0-9_-]+$');
+
   /// FontLoader 注册用的 family 名
   String get family => 'Imported_$id';
 
@@ -34,7 +37,7 @@ class ImportedFont {
   static ImportedFont? fromJson(Object? j) {
     if (j is! Map) return null;
     final id = j['id'], name = j['name'], ext = j['ext'];
-    if (id is! String || !id.startsWith('imp_')) return null;
+    if (id is! String || !validIdReg.hasMatch(id)) return null;
     if (name is! String || name.isEmpty) return null;
     if (ext is! String || (ext != 'ttf' && ext != 'otf')) return null;
     return ImportedFont(id: id, name: name, ext: ext);
@@ -214,7 +217,7 @@ class FontsService {
     final rawId = dot > 0 ? f.fileName.substring(0, dot) : f.fileName;
     final rawExt = dot > 0 ? f.fileName.substring(dot + 1).toLowerCase() : 'ttf';
     final ext = (rawExt == 'ttf' || rawExt == 'otf') ? rawExt : 'ttf';
-    final id = rawId.startsWith('imp_') && rawId.length > 4
+    final id = ImportedFont.validIdReg.hasMatch(rawId)
         ? rawId
         : 'imp_${DateTime.now().microsecondsSinceEpoch}';
     final name = f.name.trim().isEmpty ? id : f.name;
@@ -227,6 +230,10 @@ class FontsService {
   static Future<void> removeFont(ImportedFont font) async {
     _fonts = _fonts.where((f) => f.id != font.id).toList();
     await _persist();
+    if (!ImportedFont.validIdReg.hasMatch(font.id) ||
+        (font.ext != 'ttf' && font.ext != 'otf')) {
+      return;
+    }
     try {
       final dir = await _fontsDir();
       final file = File('${dir.path}/${font.id}.${font.ext}');

@@ -3,6 +3,7 @@ import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../models/time_slot.dart';
+import '../utils/term_start_date_helper.dart';
 
 /// SQLite 数据库管理（单例）
 ///
@@ -129,6 +130,14 @@ class DbHelper {
   /// 下次访问 [database] 时会重新建库，createSchema 自动写入首启默认数据
   /// （默认学期 + 默认节次时间），等于回到刚安装好的状态。
   Future<void> resetAllData() async {
+    final pending = _opening;
+    if (pending != null) {
+      try {
+        await pending;
+      } catch (_) {
+        // 在途打开失败不影响后续关库与删库
+      }
+    }
     await _db?.close();
     _db = null;
     // 缓存的打开结果（哪怕是个错误）一起作废：库都删了，下次必须重新打开
@@ -315,10 +324,13 @@ class DbHelper {
 
     // 2.1.3：v4 的两张表已整体移除，新装用户直接建成没有它们的样子。
 
-    // 首次启动：创建默认学期（开学日期 2026-09-07，当天恰好是周一）和默认节次时间
+    // 首次启动：创建默认学期（按当前日期动态推算开学周一）和默认节次时间（B20②）
+    final defaultStart = TermStartDateHelper.defaultStartDateFor(DateTime.now());
+    final startDateIso =
+        '${defaultStart.year}-${defaultStart.month.toString().padLeft(2, '0')}-${defaultStart.day.toString().padLeft(2, '0')}';
     await db.insert('semesters', {
       'name': '默认学期',
-      'startDate': '2026-09-07',
+      'startDate': startDateIso,
       'totalWeeks': 20,
       'isCurrent': 1,
     });

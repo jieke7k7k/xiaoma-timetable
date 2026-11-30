@@ -3,6 +3,14 @@ class TermStartDateHelper {
   /// 匹配教务页常见当前周文案：「第8周」「第 12 周」「当前周：第5周」「当前第3周」
   static final RegExp _currentWeekReg = RegExp(r'第\s*(\d{1,2})\s*周');
 
+  /// 把日期钳制到 [firstDate, lastDate] 闭区间内（合并 (d2)：F27/F42/F44/F48 共用；
+  /// 只共享写法、不统一范围，各调用方自带范围常量）
+  static DateTime clampDate(DateTime date, DateTime firstDate, DateTime lastDate) {
+    if (date.isBefore(firstDate)) return firstDate;
+    if (date.isAfter(lastDate)) return lastDate;
+    return date;
+  }
+
   /// 计算指定日期所在周的周一（归零到 00:00:00）
   static DateTime mondayOfWeek(DateTime date) {
     final normalized = DateTime(date.year, date.month, date.day);

@@ -11,10 +11,13 @@ pluginManagement {
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
 
     repositories {
-        // 国内镜像优先，加速插件与依赖拉取，避免校园网环境下卡死
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/central") }
-        maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+        // B44：仅本地非 CI 环境优先启用国内镜像，CI（海外 Runner）直连官方仓库防跨国超时/5xx
+        if (System.getenv("CI") != "true") {
+            // 国内镜像优先，加速插件与依赖拉取，避免校园网环境下卡死
+            maven { url = uri("https://maven.aliyun.com/repository/google") }
+            maven { url = uri("https://maven.aliyun.com/repository/central") }
+            maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
+        }
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -24,9 +27,11 @@ pluginManagement {
 // 依赖仓库（Gradle 9 / AGP 9 下 allprojects 已不生效，必须在此声明）
 dependencyResolutionManagement {
     repositories {
-        // 国内镜像优先，避免 mavenCentral 大文件在校园网被限速（~10KB/s）导致下载卡死
-        maven { url = uri("https://maven.aliyun.com/repository/google") }
-        maven { url = uri("https://maven.aliyun.com/repository/central") }
+        if (System.getenv("CI") != "true") {
+            // 国内镜像优先，避免 mavenCentral 大文件在校园网被限速（~10KB/s）导致下载卡死
+            maven { url = uri("https://maven.aliyun.com/repository/google") }
+            maven { url = uri("https://maven.aliyun.com/repository/central") }
+        }
         google()
         mavenCentral()
     }

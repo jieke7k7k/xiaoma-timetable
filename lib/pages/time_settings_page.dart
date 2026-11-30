@@ -210,9 +210,11 @@ class TimeSettingsPage extends ConsumerWidget {
 
   TimeOfDay _parseTimeOfDay(String hhmm) {
     final parts = hhmm.split(':');
+    if (parts.length < 2) return const TimeOfDay(hour: 8, minute: 0);
     return TimeOfDay(
-        hour: int.tryParse(parts[0]) ?? 8,
-        minute: int.tryParse(parts[1]) ?? 0);
+      hour: (int.tryParse(parts[0]) ?? 8).clamp(0, 23),
+      minute: (int.tryParse(parts[1]) ?? 0).clamp(0, 59),
+    );
   }
 
   /// §5.2（233 重构）：单节行 56dp，左侧「第 X 节」，右侧两个极简时间块
@@ -281,35 +283,43 @@ class _SlotTimeChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return InkWell(
-      // WB_SPEC_235 跟进：节次时间 chip（上课/下课）= 轻点档
-      onTap: () {
-        AppHaptics.tap();
-        onTap();
-      },
-      enableFeedback: false,
-      borderRadius: BorderRadius.circular(8),
-      child: Semantics(
-        label: semanticLabel,
-        button: true,
-        child: Container(
-          width: 68,
-          height: 30,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            // 浅色 #F3F4F6 / 深色 #222428（规格 §5.2 定值），无描边
-            color: dark ? const Color(0xFF222428) : const Color(0xFFF3F4F6),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Text(
-            text,
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurface,
-              // 等宽数字：两个块宽高一致，时间换位也不抖
-              fontFeatures: const [FontFeature.tabularFigures()],
+    return Semantics(
+      label: semanticLabel,
+      button: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 68, minHeight: 48),
+        child: InkWell(
+          // WB_SPEC_235 跟进：节次时间 chip（上课/下课）= 轻点档
+          onTap: () {
+            AppHaptics.tap();
+            onTap();
+          },
+          enableFeedback: false,
+          borderRadius: BorderRadius.circular(8),
+          child: Center(
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 68),
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                // 浅色 #F3F4F6 / 深色 #222428（规格 §5.2 定值），无描边
+                color: dark ? const Color(0xFF222428) : const Color(0xFFF3F4F6),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
+                    // 等宽数字：两个块宽高一致，时间换位也不抖
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -515,11 +525,18 @@ Widget _buildIntervalRow(
 ///
 /// 原作息页 4 张卡里的控件按 §4.4 归进三个线框组，provider、校验、
 /// 落库、SnackBar 文案一字未动；第 3 层全平铺。
-class SectionRulesBody extends ConsumerWidget {
+class SectionRulesBody extends ConsumerStatefulWidget {
   const SectionRulesBody({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SectionRulesBody> createState() => _SectionRulesBodyState();
+}
+
+class _SectionRulesBodyState extends ConsumerState<SectionRulesBody> {
+  bool _changingSections = false;
+
+  @override
+  Widget build(BuildContext context) {
     final slots = ref.watch(timeSlotsProvider).value ?? [];
     final courses = ref.watch(coursesProvider).value ?? [];
     final segSettings = ref.watch(segmentSettingsProvider).value;
@@ -540,6 +557,7 @@ class SectionRulesBody extends ConsumerWidget {
               value: slots.length,
               min: 4,
               max: 20,
+              enabled: !_changingSections,
               onChanged: (v) => _changeSectionCount(
                   context, ref, v, slots.length, courses),
             ),
@@ -621,12 +639,25 @@ class SectionRulesBody extends ConsumerWidget {
 
   Future<void> _changeSectionCount(BuildContext context, WidgetRef ref,
       int target, int current, List<Course> courses) async {
-    final notifier = ref.read(timeSlotsProvider.notifier);
-    if (target > current) {
-      for (var i = current; i < target; i++) {
-        await notifier.addSection();
-      }
-    } else if (target < current) {
+    if (_changingSections) return;
+    setState(() => _changingSections = true);
+    try {
+      final notifier = ref.read(timeSlotsProvider.notifier);
+      if (target > current) {
+        for (var i = current; i < target; i++) {
+          final before = ref.read(timeSlotsProvider).valueOrNull?.length;
+          await notifier.addSection();
+          final after = ref.read(timeSlotsProvider).valueOrNull?.length;
+          if (before != null && after != null && after <= before) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('已达当天 23:59 上限，无法继续增加节次')),
+              );
+            }
+            break;
+          }
+        }
+      } else if (target < current) {
       final affected = courses.where((c) => c.endSection > target).length;
       if (affected > 0) {
         final ok = await showAppConfirmDialog(
@@ -641,6 +672,9 @@ class SectionRulesBody extends ConsumerWidget {
       for (var i = current; i > target; i--) {
         await notifier.removeLastSection();
       }
+      }
+    } finally {
+      if (mounted) setState(() => _changingSections = false);
     }
   }
 
@@ -678,13 +712,15 @@ class SectionRulesBody extends ConsumerWidget {
 
   TimeOfDay _parseTimeOfDay(String hhmm) {
     final parts = hhmm.split(':');
+    if (parts.length < 2) return const TimeOfDay(hour: 0, minute: 0);
     return TimeOfDay(
-        hour: int.tryParse(parts[0]) ?? 0,
-        minute: int.tryParse(parts[1]) ?? 0);
+      hour: (int.tryParse(parts[0]) ?? 0).clamp(0, 23),
+      minute: (int.tryParse(parts[1]) ?? 0).clamp(0, 59),
+    );
   }
 }
 
-/// 步进器行（56dp / 带副标题 72dp）
+/// 步进器行（最小高 56dp / 带副标题 72dp，大字号可自然撑开）
 class _StepperRow extends StatelessWidget {
   const _StepperRow({
     required this.title,
@@ -694,6 +730,7 @@ class _StepperRow extends StatelessWidget {
     required this.onChanged,
     this.subtitle,
     this.valueLabel,
+    this.enabled = true,
   });
 
   final String title;
@@ -703,14 +740,17 @@ class _StepperRow extends StatelessWidget {
   final int min;
   final int max;
   final ValueChanged<int> onChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: subtitle == null
-          ? kSettingsSingleRowHeight
-          : kSettingsDoubleRowHeight,
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        minHeight: subtitle == null
+            ? kSettingsSingleRowHeight
+            : kSettingsDoubleRowHeight,
+      ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Row(
@@ -736,8 +776,10 @@ class _StepperRow extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
+                  tooltip: '减少$title',
+                  enableFeedback: false,
                   // WB_SPEC_235 §7：分钟数 ± 一格 = 选择档
-                  onPressed: value > min
+                  onPressed: (enabled && value > min)
                       ? () {
                           AppHaptics.select();
                           onChanged(value - 1);
@@ -749,7 +791,9 @@ class _StepperRow extends StatelessWidget {
                     style: const TextStyle(
                         fontSize: 16, fontWeight: FontWeight.w600)),
                 IconButton(
-                  onPressed: value < max
+                  tooltip: '增加$title',
+                  enableFeedback: false,
+                  onPressed: (enabled && value < max)
                       ? () {
                           AppHaptics.select();
                           onChanged(value + 1);
@@ -766,7 +810,7 @@ class _StepperRow extends StatelessWidget {
   }
 }
 
-/// 休息时段起止时间行（56dp）
+/// 休息时段起止时间行（最小高 56dp，大字号可自然撑开）
 class _TimeRow extends StatelessWidget {
   const _TimeRow({
     required this.title,
@@ -787,8 +831,8 @@ class _TimeRow extends StatelessWidget {
         onTap();
       },
       enableFeedback: false,
-      child: SizedBox(
-        height: kSettingsSingleRowHeight,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: kSettingsSingleRowHeight),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Row(
@@ -815,6 +859,7 @@ class _TimeRow extends StatelessWidget {
 /// 将 "HH:mm" 转为当天分钟数
 int _toMinutes(String hhmm) {
   final parts = hhmm.split(':');
+  if (parts.length < 2) return 0;
   return (int.tryParse(parts[0]) ?? 0) * 60 + (int.tryParse(parts[1]) ?? 0);
 }
 

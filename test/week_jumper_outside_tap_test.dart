@@ -231,8 +231,16 @@ void main() {
   }) {
     final pageRect = tester.getRect(find.byType(PageView));
     final cellWidth = pageRect.width / 7;
-    final firstCenter = tester.getCenter(find.text('1'));
-    final secondCenter = tester.getCenter(find.text('2'));
+    // 时间轴节次号是 w600（日期栏日号是常规字重、跳转条周数无显式字重），
+    // 按字重锁定时间轴：显示周含 1 日/2 日时，日期栏的「1」「2」会与节次号重名。
+    Finder axisLabel(String n) => find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              w.data == n &&
+              w.style?.fontWeight == FontWeight.w600,
+        );
+    final firstCenter = tester.getCenter(axisLabel('1'));
+    final secondCenter = tester.getCenter(axisLabel('2'));
     final rowHeight = secondCenter.dy - firstCenter.dy;
     return Offset(
       pageRect.left + (dayIndex + 0.5) * cellWidth,

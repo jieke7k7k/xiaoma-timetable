@@ -483,6 +483,7 @@ class _WeekViewPageState extends ConsumerState<WeekViewPage>
     DateTime date,
     List<Course> dayCourses,
   ) {
+    final ui = ref.read(uiSettingsProvider).valueOrNull ?? const UiSettings();
     showDialog<void>(
       context: context,
       // 2.0.2（WB-202 第 4 项）：切全 App 统一弹窗组件（自定义内容 + 标准按钮区）
@@ -501,7 +502,11 @@ class _WeekViewPageState extends ConsumerState<WeekViewPage>
                       width: 10,
                       height: 10,
                       decoration: BoxDecoration(
-                        color: Color(c.colorValue),
+                        color: resolveCourseDisplayColor(
+                          c.colorValue,
+                          ui.colorScheme,
+                          Theme.of(ctx).brightness,
+                        ),
                         borderRadius: BorderRadius.circular(3),
                       ),
                     ),
@@ -708,8 +713,8 @@ class _WeekViewPageState extends ConsumerState<WeekViewPage>
     // 学期切换联动：semester 变化时把 PageController 跳到新学期的「本周」，
     // 并 clamp 防止旧学期残留的页码超出新学期总周数导致越界
     ref.listen(currentSemesterProvider, (prev, next) {
-      final prevId = prev?.value?.id;
-      final nextSemester = next.value;
+      final prevId = prev?.valueOrNull?.id;
+      final nextSemester = next.valueOrNull;
       if (prevId == null || nextSemester == null || prevId == nextSemester.id) {
         return;
       }
@@ -1143,7 +1148,14 @@ class _ChannelBanner extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          TextButton(onPressed: onAction, child: Text(actionLabel)),
+          TextButton(
+            style: TextButton.styleFrom(enableFeedback: false),
+            onPressed: () {
+              AppHaptics.tap();
+              onAction();
+            },
+            child: Text(actionLabel),
+          ),
           IconButton(
             icon: const Icon(Icons.close, size: 16),
             tooltip: '关闭',
@@ -1410,27 +1422,38 @@ class _WeekJumper extends StatelessWidget {
         runSpacing: 6,
         children: [
           for (var w = 1; w <= totalWeeks; w++)
-            GestureDetector(
-              onTap: () => onTap(w),
-              child: Container(
-                width: 38,
-                height: 30,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: w == currentWeek
-                      ? colorScheme.primary
-                      : (w == todayWeek
-                            ? colorScheme.primaryContainer
-                            : colorScheme.surfaceContainerHighest),
+            Semantics(
+              button: true,
+              selected: w == currentWeek,
+              label: '第 $w 周${w == todayWeek ? '，本周' : ''}',
+              child: Material(
+                color: w == currentWeek
+                    ? colorScheme.primary
+                    : (w == todayWeek
+                        ? colorScheme.primaryContainer
+                        : colorScheme.surfaceContainerHighest),
+                borderRadius: BorderRadius.circular(AppRadii.chip),
+                child: InkWell(
+                  enableFeedback: false,
                   borderRadius: BorderRadius.circular(AppRadii.chip),
-                ),
-                child: Text(
-                  '$w',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: w == currentWeek
-                        ? colorScheme.onPrimary
-                        : colorScheme.onSurfaceVariant,
+                  onTap: () {
+                    AppHaptics.tap();
+                    onTap(w);
+                  },
+                  child: SizedBox(
+                    width: 44,
+                    height: 36,
+                    child: Center(
+                      child: Text(
+                        '$w',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: w == currentWeek
+                              ? colorScheme.onPrimary
+                              : colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -1570,8 +1593,9 @@ class _GridArea extends ConsumerWidget {
                   // 现在带子画在 PageView 每一页内部（见 _WeekGrid），随页一起滑动；
                   // 时间轴侧只留同色底 + 名称占位（见 _TimeAxis）。
                   // 中层：全宽横线（1.2.3 统一绘制，见 _FullWidthLinesPainter；
-                  // 1.2.5 起受「显示网格线」开关控制，关掉后横线一起消失）
-                  if (ui.showGridLines)
+                  // 1.2.5 起受「显示网格线」开关控制；F35：编辑模式下与 _GridLines
+                  // 同步临时开启横线并加深一档，避免编辑态只见竖线不见横线）
+                  if (ui.showGridLines || editMode)
                     Positioned(
                       top: 0,
                       left: 0,
@@ -1583,7 +1607,14 @@ class _GridArea extends ConsumerWidget {
                             rowHeight: rowHeight,
                             sectionCount: sectionCount,
                             activeBands: activeBands,
-                            color: Theme.of(context).colorScheme.outlineVariant,
+                            color: editMode
+                                ? Theme.of(context)
+                                    .colorScheme
+                                    .outline
+                                    .withValues(alpha: 0.28)
+                                : Theme.of(context)
+                                    .colorScheme
+                                    .outlineVariant,
                           ),
                         ),
                       ),
@@ -1630,6 +1661,7 @@ class _GridArea extends ConsumerWidget {
                                 rowHeight: rowHeight,
                                 activeBands: activeBands,
                                 editMode: editMode,
+                                highlightActive: highlightActive,
                                 onHighlightChanged: onHighlightChanged,
                                 onScrollLockChanged: onScrollLockChanged,
                                 highlightDay: week == thisWeekNo
@@ -1874,6 +1906,7 @@ class _WeekGrid extends ConsumerStatefulWidget {
     required this.rowHeight,
     required this.activeBands,
     required this.editMode,
+    required this.highlightActive,
     required this.onHighlightChanged,
     required this.onScrollLockChanged,
     required this.highlightDay,
@@ -1886,6 +1919,7 @@ class _WeekGrid extends ConsumerStatefulWidget {
   final double rowHeight;
   final List<GridBand> activeBands;
   final bool editMode;
+  final bool highlightActive;
   final ValueChanged<bool> onHighlightChanged;
   final ValueChanged<bool> onScrollLockChanged;
 
@@ -1902,6 +1936,20 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
 
   /// 长按起始节次（拖动扩展以它为锚点上下伸缩）
   int? _anchorRow;
+
+  @override
+  void didUpdateWidget(covariant _WeekGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // F36③：父级程序化切周复位 highlightActive=false 时，同步清空子页残留高亮，
+    // 防止切回该周时高亮框仍绘制但 PageView 已解锁造成状态失步。
+    if (oldWidget.highlightActive &&
+        !widget.highlightActive &&
+        _highlight != null) {
+      _highlight = null;
+      _anchorRow = null;
+      _dragAccumDy = 0;
+    }
+  }
 
   @override
   void dispose() {
@@ -1945,12 +1993,11 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
     if (_dragAccumDy.abs() < rowHeight) return;
     final steps = (_dragAccumDy / rowHeight).truncate();
     _dragAccumDy -= steps * rowHeight;
-    final range = _freeRange(daySlots, hl.day, anchor);
-    // 向下拖：end 往下扩（不超过 hi）；向上拖：end 往上收（不小于 anchor，
-    // 且 start 固定为 anchor——把手只拖动选区下沿，与长按拖动同款语义
-    // 的下沿扩展一致；上沿不动）。
-    final newEnd = (hl.end + steps).clamp(range.lo, range.hi);
-    if (newEnd < anchor) return;
+    final range = _freeRange(daySlots, hl.day, hl.start);
+    // F36①：把手只拖动选区下沿；下界取 hl.start（而非 anchor），
+    // 兼容长按先向上拖出 start < anchor 选区后再向下/向上调整下沿。
+    final minEnd = hl.start.clamp(range.lo, range.hi);
+    final newEnd = (hl.end + steps).clamp(minEnd, range.hi);
     if (newEnd == hl.end) return;
     _updateHighlight((day: hl.day, start: hl.start, end: newEnd));
   }
@@ -2223,7 +2270,7 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                   // WB_SPEC_242 §2(b)：底部 1/3 全可拖 + 28dp 透明热区
                   // （以把手为中心）。拇指按这条带子任意位置都能拖，不用
                   // 精准按住下边缘；拖动复用 _updateHighlightByDrag
-                  // （与 onLongPressMoveUpdate 同款吸附规则）。
+                  // （F36②：开始/结束/取消时联动锁定外层纵向滚动）。
                   Positioned(
                     left: 0,
                     right: 0,
@@ -2231,11 +2278,21 @@ class _WeekGridState extends ConsumerState<_WeekGrid> {
                     height: 28,
                     child: GestureDetector(
                       behavior: HitTestBehavior.translucent,
+                      onVerticalDragStart: (_) {
+                        _dragAccumDy = 0;
+                        widget.onScrollLockChanged(true);
+                      },
                       onVerticalDragUpdate: (details) {
                         _updateHighlightByDrag(details.delta.dy, daySlots);
                       },
-                      onVerticalDragEnd: (_) => _dragAccumDy = 0,
-                      onVerticalDragCancel: () => _dragAccumDy = 0,
+                      onVerticalDragEnd: (_) {
+                        _dragAccumDy = 0;
+                        widget.onScrollLockChanged(false);
+                      },
+                      onVerticalDragCancel: () {
+                        _dragAccumDy = 0;
+                        widget.onScrollLockChanged(false);
+                      },
                       child: Align(
                         alignment: Alignment.bottomCenter,
                         child: Padding(
@@ -2685,6 +2742,10 @@ class _PositionedCourseCard extends StatelessWidget {
   void _showSlotPicker(BuildContext context, DisplaySlot slot) {
     final colorScheme = Theme.of(context).colorScheme;
     showModalBottomSheet(
+      isScrollControlled: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.75,
+      ),
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(
@@ -2698,34 +2759,47 @@ class _PositionedCourseCard extends StatelessWidget {
                     ?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
             ),
-            for (final c in slot.courses)
-              ListTile(
-                leading: Container(
-                  width: 14,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: Color(c.colorValue),
-                    // 色条是微小装饰元素，4px 微圆角不便归入 AppRadii 体系
-                    borderRadius: BorderRadius.circular(4),
-                  ),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final c in slot.courses)
+                      ListTile(
+                        leading: Container(
+                          width: 14,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: resolveCourseDisplayColor(
+                              c.colorValue,
+                              ui.colorScheme,
+                              Theme.of(ctx).brightness,
+                            ),
+                            // 色条是微小装饰元素，4px 微圆角不便归入 AppRadii 体系
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                        title: Text(c.name),
+                        subtitle: Text(
+                          '第${c.startSection}'
+                          '${c.endSection > c.startSection ? "-${c.endSection}" : ""}节'
+                          ' · ${c.classroom?.isNotEmpty == true ? c.classroom : "未填教室"}'
+                          '${slot.dimmed ? " · 非本周" : ""}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        // WB_SPEC_235 跟进：弹窗内课程行 = 轻点档
+                        onTap: () {
+                          AppHaptics.tap();
+                          Navigator.pop(ctx);
+                          CourseDetailSheet.show(context, c);
+                        },
+                        enableFeedback: false,
+                      ),
+                  ],
                 ),
-                title: Text(c.name),
-                subtitle: Text(
-                  '第${c.startSection}'
-                  '${c.endSection > c.startSection ? "-${c.endSection}" : ""}节'
-                  ' · ${c.classroom?.isNotEmpty == true ? c.classroom : "未填教室"}'
-                  '${slot.dimmed ? " · 非本周" : ""}',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                trailing: const Icon(Icons.chevron_right),
-                // WB_SPEC_235 跟进：弹窗内课程行 = 轻点档
-                onTap: () {
-                  AppHaptics.tap();
-                  Navigator.pop(ctx);
-                  CourseDetailSheet.show(context, c);
-                },
-                enableFeedback: false,
               ),
+            ),
             const SizedBox(height: 8),
           ],
         ),
@@ -3243,7 +3317,10 @@ class _ExportBottomSheetContentState
 
   @override
   Widget build(BuildContext context) {
-    return Column(
+    // F38：生成/保存整学期图片期间拦截返回键关闭，避免渲染结果被静默丢弃
+    return PopScope(
+      canPop: !_busy,
+      child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
@@ -3336,6 +3413,7 @@ class _ExportBottomSheetContentState
           enableFeedback: false,
         ),
       ],
+      ),
     );
   }
 }

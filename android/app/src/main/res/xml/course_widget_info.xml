@@ -15,7 +15,7 @@
     android:minResizeWidth="180dp"
     android:minResizeHeight="110dp"
     android:resizeMode="horizontal|vertical"
-    android:previewLayout="@layout/course_widget"
+    android:previewLayout="@layout/course_widget_preview"
     android:previewImage="@drawable/widget_preview"
     android:description="@string/widget_description"
     android:updatePeriodMillis="1800000"

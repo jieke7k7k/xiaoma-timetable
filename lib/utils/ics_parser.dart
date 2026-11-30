@@ -49,8 +49,11 @@ class IcsParser {
   }
 
   static List<String> _extractEvents(String content) {
+    // B12：按 RFC 5545 先展开行折叠（CRLF/LF + 单个空格或制表符），
+    // 避免长 SUMMARY / LOCATION / DESCRIPTION 被折行截断
+    final unfolded = content.replaceAll(RegExp(r'\r?\n[ \t]'), '');
     final blocks = <String>[];
-    final lines = content.split(RegExp(r'\r?\n'));
+    final lines = unfolded.split(RegExp(r'\r?\n'));
     final buffer = StringBuffer();
     var inEvent = false;
     for (final line in lines) {
@@ -114,11 +117,23 @@ class IcsParser {
     }
     List<int> weeks;
     final rrule = props['RRULE'];
+    // 周次推算（B13：支持 RRULE 中的 INTERVAL=，如单双周 INTERVAL=2）
+    final intervalMatch = rrule != null
+        ? RegExp(r'INTERVAL=(\d+)', caseSensitive: false).firstMatch(rrule)
+        : null;
+    final parsedInterval =
+        intervalMatch != null ? int.tryParse(intervalMatch.group(1)!) : null;
+    final interval =
+        (parsedInterval != null && parsedInterval > 0) ? parsedInterval : 1;
     if (rrule != null && rrule.toUpperCase().contains('COUNT=')) {
       final count = int.tryParse(
-          RegExp(r'COUNT=(\d+)', caseSensitive: false).firstMatch(rrule)?.group(1) ?? '');
+        RegExp(r'COUNT=(\d+)', caseSensitive: false)
+            .firstMatch(rrule)
+            ?.group(1) ??
+            '',
+      );
       final n = count ?? 1;
-      weeks = [for (var w = 0; w < n; w++) startWeek + w];
+      weeks = [for (var w = 0; w < n; w++) startWeek + w * interval];
     } else if (rrule != null && rrule.toUpperCase().contains('UNTIL=')) {
       final untilStr = RegExp(r'UNTIL=([^;]+)', caseSensitive: false)
           .firstMatch(rrule)
@@ -127,7 +142,7 @@ class IcsParser {
       final endWeek = until != null
           ? WeekCalc.currentWeek(semesterStart, until)
           : startWeek + 15;
-      weeks = [for (var w = startWeek; w <= endWeek; w++) w];
+      weeks = [for (var w = startWeek; w <= endWeek; w += interval) w];
     } else {
       // 无 RRULE：仅一次，或按默认到学期结束
       weeks = [startWeek];
@@ -243,20 +258,26 @@ class IcsParser {
 
   static DateTime? _parseDateTime(String raw) {
     // 支持 20260914T140000 / 20260914T140000Z / 2026-09-14 14:00 等
-    final cleaned = raw
-        .replaceAll('Z', '')
+    final trimmed = raw.trim();
+    final isUtc = trimmed.endsWith('Z') || trimmed.endsWith('z');
+    final cleaned = trimmed
+        .replaceAll(RegExp(r'[Zz]$'), '')
         .replaceAll('-', '')
         .replaceAll(':', '')
-        .replaceAll(' ', '')
-        .trim();
-    final match = RegExp(r'^(\d{4})(\d{2})(\d{2})(?:T)?(\d{2})(\d{2})?(\d{2})?')
-        .firstMatch(cleaned);
+        .replaceAll(' ', '');
+    final match =
+        RegExp(r'^(\d{4})(\d{2})(\d{2})(?:T)?(\d{2})(\d{2})?(\d{2})?')
+            .firstMatch(cleaned);
     if (match == null) return null;
     final year = int.parse(match.group(1)!);
     final month = int.parse(match.group(2)!);
     final day = int.parse(match.group(3)!);
     final hour = int.parse(match.group(4)!);
     final minute = match.group(5) != null ? int.parse(match.group(5)!) : 0;
+    // B14：带 Z 后缀的是 UTC 时刻，先按 UTC 构造再转本地时间，避免 8 小时整体偏移
+    if (isUtc) {
+      return DateTime.utc(year, month, day, hour, minute).toLocal();
+    }
     return DateTime(year, month, day, hour, minute);
   }
 

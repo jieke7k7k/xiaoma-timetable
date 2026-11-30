@@ -84,6 +84,11 @@ class NotificationService {
   /// 会出现「标记已初始化但插件还没就绪就去排期」的竞态）。
   Future<void>? _initFuture;
 
+  /// B15①：单飞合并串行队列，防止两次 rescheduleAll 并发交错导致 cancelAll/撞号
+  bool _rescheduling = false;
+  bool _needsReschedule = false;
+  Future<void>? _rescheduleFuture;
+
   /// 初始化：时区 + 插件 + 通知渠道（幂等，App 启动时调用一次）。
   ///
   /// 所有异常内部捕获并打日志，保证初始化失败不拖垮 App 启动。
@@ -306,13 +311,42 @@ class NotificationService {
   /// 重排全部课程提醒（30 天滚动窗口）。
   ///
   /// 流程：cancelAll 清空旧提醒 → 读当前学期/课程/节次/设置 → 逐条排期。
-  /// 全部异常捕获：排期失败只打日志，保证切学期/增删改课程/开机不会闪退。
-  Future<void> rescheduleAll() async {
+  /// B15①：采用单飞合并串行队列，运行中收到新请求仅置 [_needsReschedule]，
+  /// 本轮完成后按最新数据补跑一轮；全部异常捕获，保证不会闪退。
+  Future<void> rescheduleAll() {
+    if (_rescheduling) {
+      _needsReschedule = true;
+      return _rescheduleFuture ?? Future.value();
+    }
+    _rescheduling = true;
+    final future = _drainRescheduleAll();
+    _rescheduleFuture = future;
+    return future;
+  }
+
+  Future<void> _drainRescheduleAll() async {
+    try {
+      do {
+        _needsReschedule = false;
+        await _rescheduleOnce();
+      } while (_needsReschedule);
+    } finally {
+      _rescheduling = false;
+      _rescheduleFuture = null;
+    }
+  }
+
+  Future<void> _rescheduleOnce() async {
     try {
       await initialize();
 
       final semester = await Dao.instance.getCurrentSemester();
-      if (semester == null) return;
+      if (semester == null) {
+        // B15②：无当前学期时也要清空旧课程提醒，并补回备注常驻通知
+        await _plugin.cancelAll();
+        await refreshNoteNotice();
+        return;
+      }
 
       // 先清空旧提醒，避免重复/残留
       await _plugin.cancelAll();
@@ -340,6 +374,10 @@ class NotificationService {
           : AndroidScheduleMode.inexactAllowWhileIdle;
 
       final now = tz.TZDateTime.now(tz.local);
+      // B9①：在 30 天循环外按今日基准一次性解析开学日期并复用
+      final semesterStart = semester.parseStartDate(
+        reference: DateTime(now.year, now.month, now.day),
+      );
       int nextId = 1;
       var truncated = false;
       for (int offset = 0; offset < _windowDays && !truncated; offset++) {
@@ -352,6 +390,7 @@ class NotificationService {
           timeSlots: slots,
           advanceMinutes: advance,
           overrides: overrides,
+          semesterStart: semesterStart,
         );
         for (final plan in plans) {
           if (nextId > _maxScheduledReminders) {

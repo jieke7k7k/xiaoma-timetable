@@ -33,6 +33,7 @@ class CourseDetailSheet extends ConsumerWidget {
   static Future<void> show(BuildContext context, Course course) {
     return showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       // 弹层圆角统一走全局常量（与 main.dart 的 bottomSheetTheme 一致）
       shape: const RoundedRectangleBorder(
         borderRadius:
@@ -60,112 +61,127 @@ class CourseDetailSheet extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                  // 弹层顶部拖动条是微小装饰元素，2px 微圆角不归入 AppRadii
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Container(
-                  width: 12,
-                  height: 12,
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+      ),
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
                   decoration: BoxDecoration(
-                    // 色点跟随当前课程配色方案与深浅色模式（与卡片显示色同源）
-                    color: resolveCourseDisplayColor(
-                      course.colorValue,
-                      (ref.watch(uiSettingsProvider).value ?? const UiSettings())
-                          .colorScheme,
-                      Theme.of(context).brightness,
-                    ),
-                    // 12px 考试色点近似正圆的微圆角，属微小装饰元素，不归入 AppRadii
-                    borderRadius: BorderRadius.circular(3),
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                    // 弹层顶部拖动条是微小装饰元素，2px 微圆角不归入 AppRadii
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    course.name,
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleLarge
-                        ?.copyWith(fontWeight: FontWeight.bold),
-                  ),
-                ),
-                // WB_SPEC_256 §6.1：「删除」移至弹层右上角，纯 error 色 IconButton（48×48dp）
-                IconButton(
-                  tooltip: '删除课程',
-                  enableFeedback: false,
-                  // 显式 48×48：IconButton 默认视觉只有 40×40（命中区虽已是 48），
-                  // 显式约束让渲染与命中一致、验收可直接量
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(48, 48),
-                  ),
-                  icon: const Icon(Icons.delete_outline),
-                  color: Theme.of(context).colorScheme.error,
-                  onPressed: () {
-                    AppHaptics.tap();
-                    _confirmDelete(context, ref);
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _InfoRow(
-              icon: Icons.schedule_outlined,
-              label: '时间',
-              value: '周${_weekdayText(course.dayOfWeek)} 第${course.startSection}'
-                  '${course.endSection > course.startSection ? "-${course.endSection}" : ""}节',
-            ),
-            _InfoRow(
-              icon: Icons.date_range_outlined,
-              label: '周次',
-              value: course.weeks.isEmpty
-                  ? '未设置'
-                  : WeekParser.toText(course.weeks, course.weekType),
-            ),
-            _InfoRow(
-              icon: Icons.person_outline,
-              label: '老师',
-              value: (course.teacher == null || course.teacher!.isEmpty)
-                  ? '未填写'
-                  : course.teacher!,
-            ),
-            _InfoRow(
-              icon: Icons.place_outlined,
-              label: '教室',
-              value: (course.classroom == null || course.classroom!.isEmpty)
-                  ? '未填写'
-                  : course.classroom!,
-            ),
-            // 考试日期（阶段五·倒计时）：设置了才显示，附当天倒计时文案
-            if (course.examDate != null)
-              _InfoRow(
-                icon: Icons.event_note_outlined,
-                label: '考试',
-                value: _examText(course.examDate!),
               ),
-            _InfoRow(
-              icon: Icons.edit_note_outlined,
-              label: '备注',
-              value: (course.note == null || course.note!.isEmpty)
-                  ? '无'
-                  : course.note!,
-            ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Container(
+                    width: 12,
+                    height: 12,
+                    decoration: BoxDecoration(
+                      // 色点跟随当前课程配色方案与深浅色模式（与卡片显示色同源）
+                      color: resolveCourseDisplayColor(
+                        course.colorValue,
+                        (ref.watch(uiSettingsProvider).value ?? const UiSettings())
+                            .colorScheme,
+                        Theme.of(context).brightness,
+                      ),
+                      // 12px 考试色点近似正圆的微圆角，属微小装饰元素，不归入 AppRadii
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      course.name,
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleLarge
+                          ?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  // WB_SPEC_256 §6.1：「删除」移至弹层右上角，纯 error 色 IconButton（48×48dp）
+                  IconButton(
+                    tooltip: '删除课程',
+                    enableFeedback: false,
+                    // 显式 48×48：IconButton 默认视觉只有 40×40（命中区虽已是 48），
+                    // 显式约束让渲染与命中一致、验收可直接量
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                    ),
+                    icon: const Icon(Icons.delete_outline),
+                    color: Theme.of(context).colorScheme.error,
+                    onPressed: () {
+                      AppHaptics.tap();
+                      _confirmDelete(context, ref);
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              // F17 / 合并 (d3)：信息区可滚动，底部操作栏固定在外层下方
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                    _InfoRow(
+                      icon: Icons.schedule_outlined,
+                      label: '时间',
+                      value: '周${_weekdayText(course.dayOfWeek)} 第${course.startSection}'
+                          '${course.endSection > course.startSection ? "-${course.endSection}" : ""}节',
+                    ),
+                    _InfoRow(
+                      icon: Icons.date_range_outlined,
+                      label: '周次',
+                      value: course.weeks.isEmpty
+                          ? '未设置'
+                          : WeekParser.toText(course.weeks, course.weekType),
+                    ),
+                    _InfoRow(
+                      icon: Icons.person_outline,
+                      label: '老师',
+                      value: (course.teacher == null || course.teacher!.isEmpty)
+                          ? '未填写'
+                          : course.teacher!,
+                    ),
+                    _InfoRow(
+                      icon: Icons.place_outlined,
+                      label: '教室',
+                      value: (course.classroom == null || course.classroom!.isEmpty)
+                          ? '未填写'
+                          : course.classroom!,
+                    ),
+                    // 考试日期（阶段五·倒计时）：设置了才显示，附当天倒计时文案
+                    if (course.examDate != null)
+                      _InfoRow(
+                        icon: Icons.event_note_outlined,
+                        label: '考试',
+                        value: _examText(course.examDate!),
+                      ),
+                    _InfoRow(
+                      icon: Icons.edit_note_outlined,
+                      label: '备注',
+                      value: (course.note == null || course.note!.isEmpty)
+                          ? '无'
+                          : course.note!,
+                    ),
+                    ],
+                  ),
+                ),
+              ),
             const SizedBox(height: 16),
             // WB_SPEC_256 §6.1：底部改为双键 48dp 布局（左新增时段 flex 4 + 右编辑 flex 5，间距 12dp）
             Row(
@@ -219,6 +235,7 @@ class CourseDetailSheet extends ConsumerWidget {
           ],
         ),
       ),
+    ),
     );
   }
 

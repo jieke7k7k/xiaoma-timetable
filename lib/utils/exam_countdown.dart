@@ -27,4 +27,17 @@ class ExamCountdown {
     if (days == 0) return '今天考试';
     return '已结束';
   }
+
+  /// 考试排序比较器（F26）：
+  /// - 未结束（days >= 0）排在已结束（days < 0）之前；
+  /// - 同为未结束：按考试时间升序（越近越靠前）；
+  /// - 同为已结束：按考试时间降序（最近考完的靠前）。
+  static int compareExamTimestamps(int aMs, int bMs, DateTime now) {
+    final daysA = daysUntil(DateTime.fromMillisecondsSinceEpoch(aMs), now);
+    final daysB = daysUntil(DateTime.fromMillisecondsSinceEpoch(bMs), now);
+    final aEnded = daysA < 0;
+    final bEnded = daysB < 0;
+    if (aEnded != bEnded) return aEnded ? 1 : -1;
+    return aEnded ? bMs.compareTo(aMs) : aMs.compareTo(bMs);
+  }
 }

@@ -346,7 +346,8 @@ class _SelectTimeSheetState extends ConsumerState<_SelectTimeSheet> {
                               ),
                             ),
                           ),
-                        // 点击层：每格一个透明热区（有课格子也能点，只给软提示）
+                        // 点击层：每格一个透明热区（有课格子也能点，只给软提示）；
+                        // F30：补充 Semantics 语义标签，支持 TalkBack 读屏聚焦与朗读
                         for (var d = 1; d <= 7; d++)
                           for (var s = 1; s <= sectionCount; s++)
                             Positioned(
@@ -354,11 +355,31 @@ class _SelectTimeSheetState extends ConsumerState<_SelectTimeSheet> {
                               top: _headH + topOf(s),
                               width: colW,
                               height: _rowH,
-                              child: GestureDetector(
-                                key: ValueKey('mini-cell-$d-$s'),
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => _tapCell(d, s),
-                                child: const SizedBox.expand(),
+                              child: Builder(
+                                builder: (_) {
+                                  final isSelected =
+                                      d == _day && s >= _start && s <= _end;
+                                  final courseName = occupied[d]?[s];
+                                  final statusParts = <String>[
+                                    if (isSelected) '已选',
+                                    if (courseName != null)
+                                      '有课：$courseName'
+                                    else if (!isSelected)
+                                      '空闲',
+                                  ];
+                                  return Semantics(
+                                    button: true,
+                                    selected: isSelected,
+                                    label:
+                                        '周${_weekNames[d - 1]} 第$s节，${statusParts.join('，')}',
+                                    child: GestureDetector(
+                                      key: ValueKey('mini-cell-$d-$s'),
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () => _tapCell(d, s),
+                                      child: const SizedBox.expand(),
+                                    ),
+                                  );
+                                },
                               ),
                             ),
                       ],

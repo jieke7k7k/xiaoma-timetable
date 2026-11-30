@@ -103,10 +103,9 @@ class MainActivity : FlutterActivity() {
                             val intent = Intent(
                                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                 Uri.parse("package:$packageName")
-                            ).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            startActivity(intent)
+                            )
+                            // B24：走 startActivitySafely，系统无此页时回退应用详情页，避免抛 ActivityNotFoundException
+                            if (!startActivitySafely(intent)) openAppDetails()
                         }
                         result.success(null)
                     }

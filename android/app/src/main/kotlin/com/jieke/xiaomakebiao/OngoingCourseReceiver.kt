@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.BroadcastReceiver.PendingResult
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -13,6 +14,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * 今日课程常驻通知的「单闹钟接力」接收器（WB_SPEC_229 第 5 节）
@@ -29,16 +32,45 @@ import java.time.ZoneId
 class OngoingCourseReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
-        // 闹钟触发：任何一步失败都只记日志——Receiver 里抛异常会直接闪退
-        try {
-            refreshAndReschedule(context, notify = true)
-        } catch (t: Throwable) {
-            Log.w(TAG, "常驻通知闹钟处理失败", t)
+        // B22：转交后台单线程池执行 SQLite 读取与排链，避免阻塞主线程触发 ANR
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        dispatchAsync(pendingResult) {
+            // 闹钟触发：任何一步失败都只记日志——Receiver 里抛异常会直接闪退
+            try {
+                refreshAndReschedule(appContext, notify = true)
+            } catch (t: Throwable) {
+                Log.w(TAG, "常驻通知闹钟处理失败", t)
+            }
         }
     }
 
     companion object {
         private const val TAG = "OngoingCourseReceiver"
+
+        /** B1：数据库遇瞬态写锁时的短延时重试间隔（90 秒） */
+        private const val LOCK_RETRY_DELAY_MILLIS = 90_000L
+
+        /** B22：闹钟与开机广播共用的后台单线程池，避免并发读库及主线程 IO 阻塞 */
+        private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "ongoing-course-io").apply { isDaemon = true }
+        }
+
+        /** B22：统一将 BroadcastReceiver 异步工作派发到后台单线程池并在 finally 完成 finish() */
+        internal fun dispatchAsync(pendingResult: PendingResult, task: () -> Unit) {
+            try {
+                ioExecutor.execute {
+                    try {
+                        task()
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "提交常驻通知后台任务失败", t)
+                pendingResult.finish()
+            }
+        }
 
         /** 渠道 / 通知身份：与退役前的 Service 完全一致，两个通道（Dart / 原生）互相覆盖 */
         const val CHANNEL_ID = "ongoing_course_channel"
@@ -65,15 +97,25 @@ class OngoingCourseReceiver : BroadcastReceiver() {
          *
          * 闹钟触发（onReceive）与开机恢复（scheduleNext）共用同一条逻辑，
          * 只差开机恢复不刷新通知——避免两条链演化出差异（Kimi 复审优化建议 1）。
-         * 读库失败 / 开关关 / 无学期时：notify=true 撤通知并停链，notify=false 只停链。
+         * B1：遇瞬态写锁冲突时保留现有通知并短延时重试，绝不覆写为「暂无课程安排」；
+         * 不可恢复读取失败 / 开关关 / 无学期时：notify=true 撤通知并停链，notify=false 只停链。
          */
         private fun refreshAndReschedule(context: Context, notify: Boolean) {
-            val snapshot = OngoingDbReader.read(context)
-            if (snapshot == null) {
-                // 读库失败 / 库不存在：取消通知、不排链，等下次 App 打开重建
-                if (notify) cancelNotification(context)
-                cancelScheduled(context)
-                return
+            val snapshot = when (val result = OngoingDbReader.readResult(context)) {
+                OngoingDbReader.ReadResult.TransientLocked -> {
+                    Log.w(TAG, "数据库短暂被锁，保留当前通知并在 ${LOCK_RETRY_DELAY_MILLIS / 1000} 秒后重试")
+                    scheduleAt(context, System.currentTimeMillis() + LOCK_RETRY_DELAY_MILLIS)
+                    return
+                }
+
+                OngoingDbReader.ReadResult.Unavailable -> {
+                    // 读库失败 / 库不存在：取消通知、不排链，等下次 App 打开重建
+                    if (notify) cancelNotification(context)
+                    cancelScheduled(context)
+                    return
+                }
+
+                is OngoingDbReader.ReadResult.Success -> result.snapshot
             }
             val now = LocalDateTime.now(SHANGHAI)
             when (

@@ -91,7 +91,12 @@ class WebScheduleParser {
     '周天': 7,
   };
 
-  static final _weekRangeRe = RegExp(r'(\d+)\s*[-~–—]\s*(\d+)\s*周');
+  // B25②：每个周次区间独立捕获紧邻的单/双周局部后缀（兼容「1-7单周」「1-7周(单)」「1-7周单」），
+  // 并用负向前瞻避免误吞紧跟其后的中文教室名（如「1-16周 双创中心」里的「双」）。
+  static final _weekRangeRe = RegExp(
+    r'(\d+)\s*[-~–—]\s*(\d+)\s*(?:[([（]?\s*([单双])\s*[)）\]]?\s*)?周'
+    r'(?:\s*[([（]\s*([单双])周?\s*[)）\]]|\s*([单双])(?:周|(?![\u4e00-\u9fa5])))?',
+  );
   static final _weekSingleRe = RegExp(r'(?<![-\d])(\d+)\s*周');
   static final _sectionRe = RegExp(
     r'[（(]?\s*(\d+)\s*[-~–—]\s*(\d+)\s*节\s*[)）]?',
@@ -216,9 +221,12 @@ class WebScheduleParser {
       TimeSlotsChecker.extractFromSectionTexts(sectionColumnTexts),
       TimeSlotsChecker.extractFromLooseTexts(looseTexts),
     );
-    final detectedCurrentWeek = TermStartDateHelper.extractCurrentWeekFromText(
-      payload['title'] as String?,
-    );
+    // B25①：title 抽不到当前周时回退扫描页面全文 allText
+    final detectedCurrentWeek =
+        TermStartDateHelper.extractCurrentWeekFromText(
+              payload['title'] as String?,
+            ) ??
+            TermStartDateHelper.extractCurrentWeekFromText(allText);
     return WebScheduleResult(
       courses,
       errors,
@@ -248,8 +256,9 @@ class WebScheduleParser {
         fillCarried();
         final m = cellRaw as Map;
         final text = (m['t'] as String?) ?? '';
-        final rs = (m['rs'] as num?)?.toInt() ?? 1;
-        final cs = (m['cs'] as num?)?.toInt() ?? 1;
+        // B25③：限制 rowspan/colspan 上限，防止畸形 HTML 导致网格内存暴涨
+        final rs = ((m['rs'] as num?)?.toInt() ?? 1).clamp(1, 50);
+        final cs = ((m['cs'] as num?)?.toInt() ?? 1).clamp(1, 50);
         for (var k = 0; k < cs; k++) {
           row.add(text);
           if (rs > 1) {
@@ -352,21 +361,25 @@ class WebScheduleParser {
     start ??= rowStart;
     end ??= start;
 
-    // 周次：所有「N-M周」与单周，带单/双后缀
+    // 周次：按每个「N-M周」匹配项的局部单/双后缀独立拼接，避免全局布尔串味（B25②）
+    // 前缀式「单周 1-15周」无局部后缀：查本匹配项与上一项之间的空隙文本是否含单/双标记（B5）
     final weekParts = <String>[];
-    final parityOdd =
-        detailText.contains('单周') ||
-        detailText.contains('(单)') ||
-        detailText.contains('（单）');
-    final parityEven =
-        detailText.contains('双周') ||
-        detailText.contains('(双)') ||
-        detailText.contains('（双）');
+    var prevEnd = 0;
     for (final m in _weekRangeRe.allMatches(detailText)) {
       var p = '${m.group(1)}-${m.group(2)}';
-      if (parityOdd) p += '单';
-      if (parityEven) p += '双';
+      final localParity = m.group(3) ?? m.group(4) ?? m.group(5);
+      if (localParity != null) {
+        p += localParity;
+      } else {
+        final gap = detailText.substring(prevEnd, m.start);
+        if (gap.contains('单周') || gap.contains('(单)') || gap.contains('（单）')) {
+          p += '单';
+        } else if (gap.contains('双周') || gap.contains('(双)') || gap.contains('（双）')) {
+          p += '双';
+        }
+      }
       weekParts.add(p);
+      prevEnd = m.end;
     }
     if (weekParts.isEmpty) {
       for (final m in _weekSingleRe.allMatches(detailText)) {

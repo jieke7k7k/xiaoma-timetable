@@ -232,12 +232,12 @@ object OngoingFocusCalculator {
         val raw = semester.startDate.trim()
         try {
             return LocalDate.parse(raw)
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // 落到下面继续尝试带时间的 ISO 串
         }
         try {
             return LocalDateTime.parse(raw).toLocalDate()
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             return alignToMonday(reference)
         }
     }
@@ -334,7 +334,7 @@ object OngoingFocusCalculator {
         if (body.isEmpty()) return emptyList()
         return try {
             body.split(",").map { it.trim().toInt() }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             // 含小数、引号、null 等非整数元素：整条按损坏处理（Dart 的 `e as int` 同样抛）
             emptyList()
         }

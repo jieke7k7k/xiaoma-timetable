@@ -54,30 +54,45 @@ class Course {
         'examPlace': examPlace,
       };
 
-  factory Course.fromMap(Map<String, dynamic> map) => Course(
-        id: map['id'] as int?,
-        semesterId: map['semesterId'] as int,
-        name: map['name'] as String,
-        teacher: map['teacher'] as String?,
-        classroom: map['classroom'] as String?,
-        colorValue: map['colorValue'] as int,
-        // 容错：脏数据导致星期越界时钳制到 1~7，避免页面按星期下标取值崩溃
-        dayOfWeek: (map['dayOfWeek'] as int? ?? 1).clamp(1, 7),
-        startSection: map['startSection'] as int,
-        endSection: map['endSection'] as int,
-        // 容错：weeksJson 损坏时按空列表处理，避免解析异常导致闪退
-        weeks: _parseWeeks(map['weeksJson'] as String?),
-        weekType: map['weekType'] as int? ?? 0,
-        note: map['note'] as String?,
-        examDate: map['examDate'] as int?,
-        examEndTime: map['examEndTime'] as String?,
-        examPlace: map['examPlace'] as String?,
-      );
+  factory Course.fromMap(Map<String, dynamic> map) {
+    final rawStart = (map['startSection'] as num?)?.toInt() ?? 1;
+    final startSection = rawStart < 1 ? 1 : rawStart;
+    final rawEnd = (map['endSection'] as num?)?.toInt() ?? startSection;
+    final endSection = rawEnd < startSection ? startSection : rawEnd;
+    return Course(
+      id: map['id'] as int?,
+      semesterId: map['semesterId'] as int,
+      name: map['name'] as String,
+      teacher: map['teacher'] as String?,
+      classroom: map['classroom'] as String?,
+      colorValue: map['colorValue'] as int,
+      // 容错：脏数据导致星期越界时钳制到 1~7，避免页面按星期下标取值崩溃
+      dayOfWeek: (map['dayOfWeek'] as int? ?? 1).clamp(1, 7),
+      startSection: startSection,
+      endSection: endSection,
+      // 容错：weeksJson 损坏时按空列表处理，避免解析异常导致闪退
+      weeks: _parseWeeks(map['weeksJson'] as String?),
+      weekType: map['weekType'] as int? ?? 0,
+      note: map['note'] as String?,
+      examDate: map['examDate'] as int?,
+      examEndTime: map['examEndTime'] as String?,
+      examPlace: map['examPlace'] as String?,
+    );
+  }
 
   static List<int> _parseWeeks(String? json) {
     if (json == null || json.isEmpty) return [];
     try {
-      return (jsonDecode(json) as List).map((e) => e as int).toList();
+      final decoded = jsonDecode(json);
+      if (decoded is! List) return [];
+      final weeks = decoded
+          .whereType<num>()
+          .map((e) => e.toInt())
+          .where((w) => w > 0)
+          .toSet()
+          .toList()
+        ..sort();
+      return weeks;
     } catch (_) {
       return [];
     }

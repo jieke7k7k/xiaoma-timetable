@@ -29,14 +29,21 @@ DateTime computeReminderTime(DateTime courseStart, int advanceMinutes) =>
     courseStart.subtract(Duration(minutes: advanceMinutes));
 
 /// 通知正文文案：
-/// - 有教室：「《xx》还有 15 分钟在 xx教室上课」
-/// - 无教室兜底：「《xx》还有 15 分钟上课」
+/// - 有教室：「《xx》将于 15 分钟后在 xx教室上课」（提前分钟 <= 0 时为「即将在 xx教室上课」）
+/// - 无教室兜底：「《xx》将于 15 分钟后上课」（提前分钟 <= 0 时为「即将上课」）
 /// - 填了备注的课，末尾用全角括号追加备注，如「（带电脑）」；空白备注不追加。
 String buildReminderBody(Course course, int advanceMinutes) {
   final room = course.classroom?.trim();
-  final base = (room == null || room.isEmpty)
-      ? '《${course.name}》将于 $advanceMinutes 分钟后上课'
-      : '《${course.name}》将于 $advanceMinutes 分钟后在 $room 上课';
+  final String base;
+  if (advanceMinutes <= 0) {
+    base = (room == null || room.isEmpty)
+        ? '《${course.name}》即将上课'
+        : '《${course.name}》即将在 $room 上课';
+  } else {
+    base = (room == null || room.isEmpty)
+        ? '《${course.name}》将于 $advanceMinutes 分钟后上课'
+        : '《${course.name}》将于 $advanceMinutes 分钟后在 $room 上课';
+  }
   final note = course.note?.trim();
   if (note == null || note.isEmpty) return base;
   return '$base（$note）';
@@ -61,10 +68,12 @@ List<ReminderPlan> buildDailyReminderPlan({
   required List<TimeSlot> timeSlots,
   required int advanceMinutes,
   List<CourseOverride> overrides = const [],
+  DateTime? semesterStart,
 }) {
-  // 未开学（周次 0）没有任何课
   // 未开学（周次 <= 0）或已超出学期总周数没有任何课（与 sessionsOnDay 同口径）
-  final week = WeekCalc.currentWeek(semester.startDateParsed, date);
+  final semesterStartDate =
+      semesterStart ?? semester.parseStartDate(reference: date);
+  final week = WeekCalc.currentWeek(semesterStartDate, date);
   if (week <= 0 || week > semester.totalWeeks) return const [];
 
   // 应用单次调课：得到本周有效上课实例（停课移除、调课替换为新时间/教室）
@@ -105,5 +114,6 @@ DateTime? combineDateAndTime(DateTime date, String hhmm) {
   final hour = int.tryParse(parts[0]);
   final minute = int.tryParse(parts[1]);
   if (hour == null || minute == null) return null;
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
   return DateTime(date.year, date.month, date.day, hour, minute);
 }

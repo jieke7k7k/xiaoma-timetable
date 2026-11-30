@@ -9,14 +9,19 @@ package com.jieke.xiaomakebiao
  * 单独成文件、日志由调用方以 [onError] 注入，而不是在这里直接打 android.util.Log：
  * 这样「读表抛异常 → 空结果」这条防御分支可以在纯 JVM 单测里跑
  * （Android 的 Log 在单测里是抛异常的空桩）。
+ *
+ * B1：仅捕获 [Exception]（不吞掉 OutOfMemoryError 等致命 Error），并通过
+ * [shouldRethrow] 允许调用方将瞬态锁/库级异常向上抛出，避免把短暂写锁误判成空表。
  */
 internal inline fun <T> readOrEmpty(
     tag: String,
     onError: (String, Throwable) -> Unit,
+    shouldRethrow: (Exception) -> Boolean = { false },
     block: () -> List<T>,
 ): List<T> = try {
     block()
-} catch (t: Throwable) {
-    onError(tag, t)
+} catch (e: Exception) {
+    if (shouldRethrow(e)) throw e
+    onError(tag, e)
     emptyList()
 }

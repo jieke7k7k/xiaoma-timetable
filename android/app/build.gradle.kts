@@ -31,19 +31,32 @@ android {
         versionName = flutter.versionName
     }
 
-    // S4-7：钥匙存在性判断抽成一个局部布尔值，供 signingConfigs 与 buildTypes.release 共用
+    // S4-7 / B28：同时校验 4 个正式签名环境变量与钥匙文件存在性，供 signingConfigs 与 buildTypes.release 共用
     val ksPath = System.getenv("KEYSTORE_PATH")
+    val ksPassword = System.getenv("KEYSTORE_PASSWORD")
+    val ksAlias = System.getenv("KEY_ALIAS")
+    val ksKeyPassword = System.getenv("KEY_PASSWORD")
     val hasReleaseKeystore =
-        !ksPath.isNullOrEmpty() && file(ksPath).exists() && file(ksPath).length() > 0
+    !ksPath.isNullOrEmpty() &&
+        file(ksPath).exists() &&
+        file(ksPath).length() > 0 &&
+        !ksPassword.isNullOrEmpty() &&
+        !ksAlias.isNullOrEmpty() &&
+        !ksKeyPassword.isNullOrEmpty()
+
+    // B28：CI 环境执行 Release 构建且缺少正式签名配置时直接阻断，禁止静默回退 debug 签名
+    val isCi = System.getenv("CI") == "true"
+    val isReleaseTask = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+    if (isCi && isReleaseTask && !hasReleaseKeystore) { throw GradleException("CI 发布构建缺少正式签名配置（KEYSTORE_PATH / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD），已阻断构建") }
 
     signingConfigs {
         create("release") {
             // 正式签名：云端构建时由 GitHub Secrets 注入钥匙路径与密码（环境变量）；本地无钥匙时不配置，release 回退用 debug 签名
             if (hasReleaseKeystore) {
                 storeFile = file(ksPath!!)
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+                storePassword = ksPassword
+                keyAlias = ksAlias
+                keyPassword = ksKeyPassword
             }
         }
     }

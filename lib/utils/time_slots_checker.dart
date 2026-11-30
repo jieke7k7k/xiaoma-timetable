@@ -126,7 +126,9 @@ class TimeSlotsChecker {
       final start = _normalizeTime(timeMatch.group(1)!, timeMatch.group(2)!);
       final end = _normalizeTime(timeMatch.group(3)!, timeMatch.group(4)!);
       if (start == null || end == null) continue;
-      if (_toMinutes(start) >= _toMinutes(end)) continue;
+      final startMin = _toMinutes(start);
+      final endMin = _toMinutes(end);
+      if (startMin == null || endMin == null || startMin >= endMin) continue;
 
       // 在时间段之前的文本里优先找节次号，避免把时间里的数字当节次
       final prefix = text.substring(0, timeMatch.start);
@@ -286,6 +288,7 @@ class TimeSlotsChecker {
 
       final prevEndMin = _toMinutes(prev.endTime);
       final nextStartMin = _toMinutes(next.startTime);
+      if (prevEndMin == null || nextStartMin == null) continue;
       final gap = nextStartMin - prevEndMin;
       if (gap < minGapMinutes) continue;
 
@@ -332,8 +335,14 @@ class TimeSlotsChecker {
     return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
   }
 
-  static int _toMinutes(String hhmm) {
+  static int? _toMinutes(String hhmm) {
     final parts = hhmm.split(':');
-    return int.parse(parts[0]) * 60 + int.parse(parts[1]);
+    if (parts.length != 2) return null;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+      return null;
+    }
+    return h * 60 + m;
   }
 }

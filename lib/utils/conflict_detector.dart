@@ -47,9 +47,12 @@ class ConflictDetector {
     if (a.endSection < b.startSection || b.endSection < a.startSection) {
       return null;
     }
-    // 周次重合？
-    final overlapWeeks =
-        a.weeks.where((w) => b.weeks.contains(w)).toList()..sort();
+    // 周次重合 (B11：结合双方 weekType 判定实际生效周次，并去重排序)
+    final overlapWeeks = <int>{
+      for (final w in a.weeks)
+        if (a.isActiveInWeek(w) && b.isActiveInWeek(w)) w,
+    }.toList()
+      ..sort();
     if (overlapWeeks.isEmpty) return null;
     // 节次重合区间
     final overlapStart =

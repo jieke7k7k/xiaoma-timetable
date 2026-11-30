@@ -8,6 +8,7 @@ import '../models/course_override.dart';
 import '../models/time_slot.dart';
 import '../models/ui_settings.dart';
 import '../providers/providers.dart';
+import '../ui/bottom_bar_metrics.dart';
 import '../ui/settings_line_frame.dart';
 import '../utils/app_haptics.dart';
 import '../utils/color_schemes.dart';
@@ -184,8 +185,17 @@ class _TodayViewPageState extends ConsumerState<TodayViewPage> {
 
     // 当前周次与周视图同口径：todayWeekProvider（按开学日期算，不另算）
     final currentWeek = ref.watch(todayWeekProvider);
+    final totalWeeks = ref.watch(currentSemesterProvider).valueOrNull?.totalWeeks ?? 0;
     final todayWeekday = now.weekday;
-    final parityStr = currentWeek.isOdd ? '单周' : '双周';
+    final String weekPillText;
+    if (currentWeek <= 0) {
+      weekPillText = '未开学';
+    } else if (totalWeeks > 0 && currentWeek > totalWeeks) {
+      weekPillText = '已结束';
+    } else {
+      final parityStr = currentWeek.isOdd ? '单周' : '双周';
+      weekPillText = '第 $currentWeek 周 · $parityStr';
+    }
 
     final todayItems = buildTodayItems(
       allCourses: allCourses,
@@ -247,12 +257,17 @@ class _TodayViewPageState extends ConsumerState<TodayViewPage> {
 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
+
+    final bottomPadding =
+        bottomBarGridBottomPadding(MediaQuery.paddingOf(context).bottom) + 12;
 
     return Scaffold(
       body: SafeArea(
+        // F2：bottomBarGridBottomPadding 已叠加底部安全区与 48dp 底栏高度，
+        // 关闭 SafeArea 底部占位避免重复扣减安全区
+        bottom: false,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, bottomPadding),
           children: [
             // 1. 顶部：日期 + 星期 + 周次 pill
             Row(
@@ -262,9 +277,7 @@ class _TodayViewPageState extends ConsumerState<TodayViewPage> {
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: isDark
-                        ? const Color(0xFFA1A1AA)
-                        : const Color(0xFF6B7280),
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -278,7 +291,7 @@ class _TodayViewPageState extends ConsumerState<TodayViewPage> {
                     borderRadius: BorderRadius.circular(99),
                   ),
                   child: Text(
-                    '第 $currentWeek 周 · $parityStr',
+                    weekPillText,
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -300,9 +313,7 @@ class _TodayViewPageState extends ConsumerState<TodayViewPage> {
                   style: TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.w800,
-                    color: isDark
-                        ? const Color(0xFFF4F4F5)
-                        : const Color(0xFF1F2937),
+                    color: scheme.onSurface,
                   ),
                 ),
                 if (totalCount > 0)
@@ -311,9 +322,7 @@ class _TodayViewPageState extends ConsumerState<TodayViewPage> {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
-                      color: isDark
-                          ? const Color(0xFFA1A1AA)
-                          : const Color(0xFF6B7280),
+                      color: scheme.onSurfaceVariant,
                     ),
                   ),
               ],
@@ -415,9 +424,7 @@ class _OngoingFocusBanner extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w700,
-                    color: isDark
-                        ? const Color(0xFFF4F4F5)
-                        : const Color(0xFF1F2937),
+                    color: scheme.onSurface,
                   ),
                 ),
               ],
@@ -461,10 +468,7 @@ class _BandSectionGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final headerColor = isDark
-        ? const Color(0xFFA1A1AA)
-        : const Color(0xFF6B7280);
+    final headerColor = Theme.of(context).colorScheme.onSurfaceVariant;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -516,12 +520,14 @@ class _TodayCourseRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
     final isFinished = item.status == TodayCourseStatus.finished;
     final isOngoing = item.status == TodayCourseStatus.ongoing;
 
-    final mappedColor = Color(
-      mapCourseColor(item.course.colorValue, ui.colorScheme),
+    // F4② / 合并 (d1)：统一走 resolveCourseDisplayColor（方案映射 + 深色降饱和）
+    final mappedColor = resolveCourseDisplayColor(
+      item.course.colorValue,
+      ui.colorScheme,
+      theme.brightness,
     );
     final secText = item.startSection == item.endSection
         ? '${item.startSection}节'
@@ -538,12 +544,8 @@ class _TodayCourseRow extends StatelessWidget {
     ];
     final metaLine = metaParts.join(' · ');
 
-    final textPrimary = isDark
-        ? const Color(0xFFF4F4F5)
-        : const Color(0xFF1F2937);
-    final textSecondary = isDark
-        ? const Color(0xFFA1A1AA)
-        : const Color(0xFF6B7280);
+    final textPrimary = scheme.onSurface;
+    final textSecondary = scheme.onSurfaceVariant;
 
     return Opacity(
       opacity: isFinished ? 0.48 : 1.0,
@@ -694,9 +696,7 @@ class _TodayCourseRow extends StatelessWidget {
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: isDark
-                        ? const Color(0xFF27272A)
-                        : const Color(0xFFF3F4F6),
+                    color: scheme.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
@@ -718,16 +718,40 @@ class _TodayCourseRow extends StatelessWidget {
 }
 
 /// 当日无课空状态卡片（WB_SPEC_238 §3）
-class _EmptyTodayCard extends StatelessWidget {
+class _EmptyTodayCard extends StatefulWidget {
   const _EmptyTodayCard({this.onTapSchedule});
 
   final VoidCallback? onTapSchedule;
 
   @override
+  State<_EmptyTodayCard> createState() => _EmptyTodayCardState();
+}
+
+class _EmptyTodayCardState extends State<_EmptyTodayCard> {
+  late final TapGestureRecognizer _tapRecognizer;
+
+  @override
+  void initState() {
+    super.initState();
+    _tapRecognizer = TapGestureRecognizer()..onTap = _handleTapSchedule;
+  }
+
+  @override
+  void dispose() {
+    _tapRecognizer.dispose();
+    super.dispose();
+  }
+
+  void _handleTapSchedule() {
+    if (widget.onTapSchedule != null) {
+      AppHaptics.tap();
+      widget.onTapSchedule!();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
 
     return SettingsLineFrame(
       title: '空状态',
@@ -742,9 +766,7 @@ class _EmptyTodayCard extends StatelessWidget {
               Icon(
                 Icons.event_available_outlined,
                 size: 44,
-                color: isDark
-                    ? const Color(0xFF71717A)
-                    : const Color(0xFF9CA3AF),
+                color: scheme.onSurfaceVariant,
               ),
               const SizedBox(height: 12),
               Text(
@@ -752,9 +774,7 @@ class _EmptyTodayCard extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
-                  color: isDark
-                      ? const Color(0xFFF4F4F5)
-                      : const Color(0xFF1F2937),
+                  color: scheme.onSurface,
                 ),
               ),
               const SizedBox(height: 6),
@@ -763,9 +783,7 @@ class _EmptyTodayCard extends StatelessWidget {
                 text: TextSpan(
                   style: TextStyle(
                     fontSize: 13,
-                    color: isDark
-                        ? const Color(0xFFA1A1AA)
-                        : const Color(0xFF6B7280),
+                    color: scheme.onSurfaceVariant,
                     height: 1.4,
                   ),
                   children: [
@@ -776,13 +794,7 @@ class _EmptyTodayCard extends StatelessWidget {
                         color: scheme.primary,
                         fontWeight: FontWeight.w600,
                       ),
-                      recognizer: TapGestureRecognizer()
-                        ..onTap = () {
-                          if (onTapSchedule != null) {
-                            AppHaptics.tap();
-                            onTapSchedule!();
-                          }
-                        },
+                      recognizer: _tapRecognizer,
                     ),
                     const TextSpan(text: '查看本周其他日程'),
                   ],

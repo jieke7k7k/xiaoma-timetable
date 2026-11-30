@@ -26,6 +26,7 @@ import '../utils/slot_layout.dart';
 import '../utils/week_calc.dart';
 import '../widgets/conflict_block.dart';
 import '../widgets/course_card.dart';
+import '../widgets/empty_state.dart';
 
 /// WB_SPEC_243 §2：相册保存处理器（默认调 Gal.putImageBytes，测试时可替换为 mock）。
 typedef SaveImageToGalleryHandler = Future<void> Function(
@@ -133,21 +134,32 @@ class _ShareImagePageState extends ConsumerState<ShareImagePage> {
 
   String _computeSignature({
     required int week,
+    required Semester semester,
     required UiSettings ui,
+    required SegmentSettings seg,
+    required BandSettings bandSettings,
     required List<Course> effective,
     required List<TimeSlot> slots,
     required List<int> displayDays,
   }) {
+    final semesterSig =
+        '${semester.id}:${semester.name}:${semester.startDate}:${semester.totalWeeks}';
+    final segSig = '${seg.lunchAfterSection}:${seg.dinnerAfterSection}';
+    final bandSig =
+        '${bandSettings.lunchVisible}:${bandSettings.lunchStart}-${bandSettings.lunchEnd}|'
+        '${bandSettings.dinnerVisible}:${bandSettings.dinnerStart}-${bandSettings.dinnerEnd}';
     final courseSig = effective
         .map(
           (c) =>
-              '${c.id}:${c.name}:${c.classroom}:${c.teacher}:${c.colorValue}:${c.dayOfWeek}:${c.startSection}:${c.endSection}:${c.weeks.join(',')}:${c.weekType}',
+              '${c.id}:${c.name}:${c.classroom}:${c.teacher}:${c.colorValue}:'
+              '${c.dayOfWeek}:${c.startSection}:${c.endSection}:'
+              '${c.weeks.join(',')}:${c.weekType}',
         )
         .join('|');
     final slotSig = slots
         .map((s) => '${s.section}:${s.startTime}:${s.endTime}')
         .join('|');
-    return '$week|${ui.encode()}|$courseSig|$slotSig|${displayDays.join(',')}';
+    return '$week|$semesterSig|$segSig|$bandSig|${ui.encode()}|$courseSig|$slotSig|${displayDays.join(',')}';
   }
 
   /// 渲染一次并缓存字节；签名未变时直接返回已渲染的字节。
@@ -156,10 +168,13 @@ class _ShareImagePageState extends ConsumerState<ShareImagePage> {
     final week = ref.read(displayWeekProvider);
     // P1-5：用 .future 等 provider 就绪再渲染，避免首次进页 provider
     // 未就绪时按默认值存了空图（与整学期 _renderSemesterBytes 同口径）。
+    final semester = await ref.read(currentSemesterProvider.future);
     final uiSettings = await ref.read(uiSettingsProvider.future);
     final courses = await ref.read(coursesProvider.future);
     final overrides = await ref.read(courseOverridesProvider.future);
     final slots = await ref.read(timeSlotsProvider.future);
+    final seg = await ref.read(segmentSettingsProvider.future);
+    final bandSettings = await ref.read(bandSettingsProvider.future);
     final showOther = ref.read(showOtherWeeksProvider);
     final autoCollapse = ref.read(autoCollapseWeekendProvider);
     final effective = effectiveCoursesForWeek(
@@ -175,7 +190,10 @@ class _ShareImagePageState extends ConsumerState<ShareImagePage> {
     );
     final sig = _computeSignature(
       week: week,
+      semester: semester,
       ui: uiSettings,
+      seg: seg,
+      bandSettings: bandSettings,
       effective: effective,
       slots: slots,
       displayDays: displayDays,
@@ -183,10 +201,12 @@ class _ShareImagePageState extends ConsumerState<ShareImagePage> {
     if (_cachedPngBytes != null && _cachedSignature == sig) {
       return _cachedPngBytes!;
     }
-
-    final boundary =
-        _boundaryKey.currentContext!.findRenderObject()
-            as RenderRepaintBoundary;
+    if (!mounted) throw StateError('页面已关闭');
+    final renderObj = _boundaryKey.currentContext?.findRenderObject();
+    if (renderObj is! RenderRepaintBoundary) {
+      throw StateError('课表尚未渲染完成，请重试');
+    }
+    final boundary = renderObj;
     final rawSize = boundary.size;
     // WB_SPEC_237 §8：像素比封顶（宽 ≤1080、高 ≤1920），基准 3.0 倍。
     final pixelRatio = cappedExportPixelRatio(rawSize.width, rawSize.height);
@@ -262,19 +282,37 @@ class _ShareImagePageState extends ConsumerState<ShareImagePage> {
 
   @override
   Widget build(BuildContext context) {
-    final semester = ref.watch(currentSemesterProvider).value;
-    final courses = ref.watch(coursesProvider).value ?? const [];
-    final overrides = ref.watch(courseOverridesProvider).value ?? const [];
-    final slots = ref.watch(timeSlotsProvider).value ?? const <TimeSlot>[];
-    final ui = ref.watch(uiSettingsProvider).value ?? const UiSettings();
+    final semesterAsync = ref.watch(currentSemesterProvider);
+    final courses = ref.watch(coursesProvider).valueOrNull ?? const [];
+    final overrides = ref.watch(courseOverridesProvider).valueOrNull ?? const [];
+    final slots = ref.watch(timeSlotsProvider).valueOrNull ?? const [];
+    final ui = ref.watch(uiSettingsProvider).valueOrNull ?? const UiSettings();
     final week = ref.watch(displayWeekProvider);
     final showOther = ref.watch(showOtherWeeksProvider);
     final autoCollapse = ref.watch(autoCollapseWeekendProvider);
-    final seg = ref.watch(segmentSettingsProvider).value;
+    final seg = ref.watch(segmentSettingsProvider).valueOrNull;
     final bandSettings =
-        ref.watch(bandSettingsProvider).value ?? const BandSettings();
+        ref.watch(bandSettingsProvider).valueOrNull ?? const BandSettings();
+
+    if (semesterAsync.hasError && !semesterAsync.isLoading) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('导出课表图片'), centerTitle: true),
+        body: EmptyState(
+          icon: Icons.error_outline,
+          title: '学期加载失败',
+          message: '${semesterAsync.error}',
+          actionLabel: '重试',
+          onAction: () => ref.read(currentSemesterProvider.notifier).reload(),
+        ),
+      );
+    }
+
+    final semester = semesterAsync.valueOrNull;
     if (semester == null || slots.isEmpty) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return Scaffold(
+        appBar: AppBar(title: const Text('导出课表图片'), centerTitle: true),
+        body: const Center(child: CircularProgressIndicator()),
+      );
     }
     final effective = effectiveCoursesForWeek(
       courses: courses,
@@ -765,6 +803,12 @@ class _ExportSheet extends StatelessWidget {
         showClassroom: ui.showClassroom,
         showTeacher: ui.showTeacher,
         showNote: ui.showNote,
+        // F46① / 合并 (b)：补全 WB_SPEC_253 卡片格式化与格子内时间参数
+        hideNameMarks: ui.hideNameMarks,
+        hideCampus: ui.hideCampus,
+        showCellTime: ui.showCellTime,
+        showLocationAt: ui.showLocationAt,
+        timeSlots: slots,
       ),
     );
   }
@@ -835,7 +879,9 @@ class SemesterSingleImageSheet extends StatelessWidget {
     // 不要「课表」二字、不要日期范围和（共 N 周）；本周导出图标题不动。
     final mainTitleText = semester.name.trim();
 
-    final maxSection = slots.isEmpty ? 14 : slots.length;
+    final maxSection = slots.isEmpty
+        ? 14
+        : slots.fold<int>(1, (m, s) => s.section > m ? s.section : m);
     final colW = (width - kAxisWidth) / displayDays.length;
     final gridH = maxSection * kRowHeight + bands.length * kBandHeight;
 
@@ -1433,6 +1479,7 @@ Future<Uint8List> generateAndShareSemesterSinglePng({
           useMaterial3: true,
           brightness: Brightness.light,
           colorScheme: lightScheme,
+          fontFamily: FontsService.resolveFamily(uiSettings), // F46②：与本周导出同口径，应用用户所选内置或导入字体
           scaffoldBackgroundColor: lightScheme.surface,
         ),
         child: Material(
@@ -1461,10 +1508,14 @@ Future<Uint8List> generateAndShareSemesterSinglePng({
         boundaryKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
     final pngBytes = await renderWithinLimit((ratio) async {
       final img = await boundary.toImage(pixelRatio: ratio);
-      final bd = await img.toByteData(format: ui.ImageByteFormat.png);
-      img.dispose();
-      if (bd == null) throw StateError('整学期图片编码失败');
-      return bd.buffer.asUint8List();
+      try {
+        final bd = await img.toByteData(format: ui.ImageByteFormat.png);
+        if (bd == null) throw StateError('整学期图片编码失败');
+        return bd.buffer.asUint8List();
+      } finally {
+        // F46③：无论编码成功或异常均释放原生 ui.Image，防止位图内存泄漏
+        img.dispose();
+      }
     }, cappedExportPixelRatio(boundary.size.width, boundary.size.height));
     if (pngBytes == null) throw StateError('整学期图片编码失败');
     // P1-5：renderWithinLimit 降到 1.0 仍超限时返回最后一次结果；

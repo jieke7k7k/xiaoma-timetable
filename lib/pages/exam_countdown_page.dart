@@ -34,11 +34,9 @@ class ExamCountdownPage extends ConsumerWidget {
       body: coursesAsync.when(
         data: (courses) {
           final now = DateTime.now();
-          // 只保留设置了考试日期的课程，按考试日期升序（越近的越靠前）
-          final exams = courses
-              .where((c) => c.examDate != null)
-              .toList()
-            ..sort((a, b) => a.examDate!.compareTo(b.examDate!));
+          // 只保留设置了考试日期的课程：未结束（days >= 0）升序置顶，
+          // 已结束（days < 0）降序（最近考完在前）沉底分组展示（F26）
+          final exams = courses.where((c) => c.examDate != null).toList();
           if (exams.isEmpty) {
             // 统一空状态占位（阶段五·视觉打磨）
             return const EmptyState(
@@ -47,15 +45,61 @@ class ExamCountdownPage extends ConsumerWidget {
               message: '编辑课程时设置「考试日期」，即可在此查看倒计时',
             );
           }
-          return ListView.builder(
+          final upcoming = <Course>[];
+          final ended = <Course>[];
+          for (final c in exams) {
+            final d = DateTime.fromMillisecondsSinceEpoch(c.examDate!);
+            if (ExamCountdown.daysUntil(d, now) >= 0) {
+              upcoming.add(c);
+            } else {
+              ended.add(c);
+            }
+          }
+          upcoming.sort((a, b) =>
+              ExamCountdown.compareExamTimestamps(a.examDate!, b.examDate!, now));
+          ended.sort((a, b) =>
+              ExamCountdown.compareExamTimestamps(a.examDate!, b.examDate!, now));
+
+          final headerStyle = Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+              );
+
+          return ListView(
             padding: const EdgeInsets.fromLTRB(
-                AppSpacing.l, AppSpacing.s, AppSpacing.l, AppSpacing.l),
-            itemCount: exams.length,
-            itemBuilder: (context, i) => _ExamCard(
-              course: exams[i],
-              now: now,
-              courseColorScheme: colorScheme,
+              AppSpacing.l,
+              AppSpacing.s,
+              AppSpacing.l,
+              AppSpacing.l,
             ),
+            children: [
+              if (upcoming.isNotEmpty && ended.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.s),
+                  child: Text('即将到来（${upcoming.length}）', style: headerStyle),
+                ),
+              for (final c in upcoming)
+                _ExamCard(
+                  course: c,
+                  now: now,
+                  courseColorScheme: colorScheme,
+                ),
+              if (ended.isNotEmpty) ...[
+                Padding(
+                  padding: EdgeInsets.only(
+                    top: upcoming.isNotEmpty ? AppSpacing.m : 0,
+                    bottom: AppSpacing.s,
+                  ),
+                  child: Text('已结束的考试（${ended.length}）', style: headerStyle),
+                ),
+                for (final c in ended)
+                  _ExamCard(
+                    course: c,
+                    now: now,
+                    courseColorScheme: colorScheme,
+                  ),
+              ],
+            ],
           );
         },
         // 数据库异常等兜底：图标 + 中文提示 + 重试，不闪退不白屏

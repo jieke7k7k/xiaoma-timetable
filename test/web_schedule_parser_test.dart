@@ -316,4 +316,54 @@ void main() {
       expect(result.extractedTimeSlots, isEmpty);
     });
   });
+
+  group('周次前缀单/双（B5）', () {
+    Map<String, dynamic> payloadWith(String mondayCell) => {
+      'tables': [
+        {
+          'rows': [
+            [
+              cell('时间'),
+              cell('星期一'),
+              cell('星期二'),
+              cell('星期三'),
+              cell('星期四'),
+              cell('星期五'),
+            ],
+            [
+              cell('1'),
+              cell(mondayCell),
+              cell(''),
+              cell(''),
+              cell(''),
+              cell(''),
+            ],
+            [cell('2'), cell(''), cell(''), cell(''), cell(''), cell('')],
+            [cell('3'), cell(''), cell(''), cell(''), cell(''), cell('')],
+          ],
+        },
+      ],
+    };
+
+    test('前缀式「单周 1-15周」只取单周', () {
+      final result = WebScheduleParser.parse(
+        payloadWith('高等数学\n(1-2节)单周 1-15周\n教学楼101\n张三'),
+        semesterId: 1,
+      );
+      expect(result.courses.length, 1);
+      expect(result.courses.first.weeks, [1, 3, 5, 7, 9, 11, 13, 15]);
+    });
+
+    test('「1-8周, 9-15单周」后段仍取单周', () {
+      final result = WebScheduleParser.parse(
+        payloadWith('大学物理\n(1-2节)1-8周, 9-15单周\n教学楼102\n李四'),
+        semesterId: 1,
+      );
+      expect(result.courses.length, 1);
+      expect(
+        result.courses.first.weeks,
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 15],
+      );
+    });
+  });
 }

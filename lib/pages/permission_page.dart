@@ -15,14 +15,30 @@ class PermissionPage extends StatefulWidget {
   State<PermissionPage> createState() => _PermissionPageState();
 }
 
-class _PermissionPageState extends State<PermissionPage> {
+class _PermissionPageState extends State<PermissionPage>
+    with WidgetsBindingObserver {
   PermissionSnapshot? _status;
   bool _working = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _reload();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed) {
+      _reload();
+    }
   }
 
   Future<void> _reload() async {
@@ -39,8 +55,6 @@ class _PermissionPageState extends State<PermissionPage> {
     } finally {
       if (mounted) setState(() => _working = false);
     }
-    // 系统设置页是另一个 Activity，回到本页的时机不定；延时再查一次更准
-    await Future<void>.delayed(const Duration(milliseconds: 600));
     await _reload();
   }
 

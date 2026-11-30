@@ -582,8 +582,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   /// 首帧后的启动联动：四项互不依赖并发跑完，常驻通知顺序殿后（见下方 C5 注）。
   ///
-  /// 三个服务内部都已捕获异常，这里再兜一层 try/catch——任一环节出错只打日志，
-  /// 不弹错、不影响课表（与上一轮「失败不阻断」的容错风格一致）。
+  /// 各启动子任务内部均已捕获异常，这里再包 try/finally——即便某个任务意外抛错，
+  /// Future.wait（默认 eagerError: false）也会等 rescheduleAll() 结束后再进
+  /// finally，保证常驻通知（id 1001）必然在 cancelAll 之后重建（F32）。
   Future<void> _runStartupTasks() async {
     try {
       await Future.wait(<Future<void>>[
@@ -596,41 +597,51 @@ class _HomeShellState extends ConsumerState<HomeShell> {
         // 自动备份（7 天一次，内部全静默，不到期立即返回）
         AutoBackupService.runIfDue(),
       ]);
+    } catch (e) {
+      debugPrint('启动联动刷新失败：$e');
+    } finally {
       // 今日课程常驻通知必须排在 rescheduleAll 之后：rescheduleAll 的 cancelAll
       // 会连常驻通知（id 1001）一起清掉，并发执行时谁后到谁说了算，常驻通知会被误清
-      // （复审 C5）。顺序执行保证它是在 cancelAll 之后重建的。
+      // （复审 C5）。放入 finally 独立保护块确保不因前置任务异常被跳过（F32）。
       // 2.2.0（WB_SPEC_229）起 refresh() 还负责重排「单闹钟接力」的链：
       // 前台 Service 已退役，App 被杀后由精确闹钟唤醒原生 Receiver 自己翻页，
       // 所以这里一次 refresh 就同时完成了「重建通知」与「把链接上」。
-      await OngoingNoticeService.instance.refresh();
-    } catch (e) {
-      debugPrint('启动联动刷新失败：$e');
+      try {
+        await OngoingNoticeService.instance.refresh();
+      } catch (e) {
+        debugPrint('启动后刷新常驻通知失败：$e');
+      }
     }
   }
 
   /// 桌面长按快捷入口（1.2.4）：新建课程 / 导入课表直达
   Future<void> _setupQuickActions() async {
-    const quickActions = QuickActions();
-    await quickActions.initialize((type) {
-      if (!mounted) return;
-      if (type == 'shortcut_new') {
-        Navigator.pushNamed(context, '/course-edit');
-      } else if (type == 'shortcut_import') {
-        Navigator.pushNamed(context, '/import');
-      }
-    });
-    await quickActions.setShortcutItems(const [
-      ShortcutItem(
-        type: 'shortcut_new',
-        localizedTitle: '新建课程',
-        icon: 'ic_shortcut_new',
-      ),
-      ShortcutItem(
-        type: 'shortcut_import',
-        localizedTitle: '导入课表',
-        icon: 'ic_shortcut_import',
-      ),
-    ]);
+    try {
+      const quickActions = QuickActions();
+      await quickActions.initialize((type) {
+        if (!mounted) return;
+        if (type == 'shortcut_new') {
+          Navigator.pushNamed(context, '/course-edit');
+        } else if (type == 'shortcut_import') {
+          Navigator.pushNamed(context, '/import');
+        }
+      });
+      await quickActions.setShortcutItems(const [
+        ShortcutItem(
+          type: 'shortcut_new',
+          localizedTitle: '新建课程',
+          icon: 'ic_shortcut_new',
+        ),
+        ShortcutItem(
+          type: 'shortcut_import',
+          localizedTitle: '导入课表',
+          icon: 'ic_shortcut_import',
+        ),
+      ]);
+    } catch (e) {
+      // 快捷入口平台通道异常仅打日志，绝不拖垮后续常驻通知重建（F32）
+      debugPrint('快捷入口注册失败：$e');
+    }
   }
 
   @override

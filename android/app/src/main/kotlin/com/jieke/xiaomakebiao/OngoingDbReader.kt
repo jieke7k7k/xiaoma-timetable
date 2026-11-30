@@ -2,7 +2,13 @@ package com.jieke.xiaomakebiao
 
 import android.content.Context
 import android.database.Cursor
+import android.database.sqlite.SQLiteCantOpenDatabaseException
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
+import android.database.sqlite.SQLiteDatabaseLockedException
+import android.database.sqlite.SQLiteDiskIOException
+import android.database.sqlite.SQLiteFullException
+import android.database.sqlite.SQLiteTableLockedException
 import android.util.Log
 
 /**
@@ -15,7 +21,8 @@ import android.util.Log
  *
  * 三条硬约束：
  * 1. 只读打开（OPEN_READONLY），原生侧永不写库；
- * 2. 读不到 / 库损坏 / 表缺失一律返回空结果并打日志，绝不闪退；
+ * 2. 单表读不到 / 表缺失按空结果处理；瞬态写锁向上抛给调用方短延时重试，
+ *    库损坏等不可恢复的失败返回不可用状态，绝不把锁冲突误判成空表、绝不闪退；
  * 3. 表名与列名以 lib/database/db_helper.dart 的建表语句为准（v7）。
  *
  * 读库层不进 JVM 单测（WB_SPEC_229 第 4.4 节），靠真机验收覆盖；其中可以纯逻辑化的
@@ -44,14 +51,35 @@ object OngoingDbReader {
     )
 
     /**
-     * 读一次库。返回 null 表示库文件不存在或整体读取失败（Receiver 遇到 null 一律
-     * 取消通知并停链，等下次 App 打开重建）。
+     * 读库结果（B1）：区分正常快照、瞬态写锁冲突与不可用状态。
+     * 瞬态锁冲突时 Receiver 保留现有通知并短延时重试，绝不覆写为「暂无课程安排」。
      */
-    fun read(context: Context): Snapshot? = try {
+    sealed class ReadResult {
+        class Success(val snapshot: Snapshot) : ReadResult()
+        object TransientLocked : ReadResult()
+        object Unavailable : ReadResult()
+    }
+
+    /** 瞬态写锁异常：Flutter 侧正持有写事务，应由调用方短延时重试 */
+    private fun isTransientLockError(e: Exception): Boolean =
+        e is SQLiteDatabaseLockedException || e is SQLiteTableLockedException
+
+    /** 不可吞成空列表的瞬态/库级异常：向上抛给 [readResult] 决策 */
+    private fun shouldRethrowDbError(e: Exception): Boolean =
+        isTransientLockError(e) ||
+            e is SQLiteDatabaseCorruptException ||
+            e is SQLiteCantOpenDatabaseException ||
+            e is SQLiteDiskIOException ||
+            e is SQLiteFullException
+
+    /**
+     * 读一次库并返回区分瞬态锁与不可用的结构化结果（B1）。
+     */
+    fun readResult(context: Context): ReadResult = try {
         val file = context.getDatabasePath(DB_NAME)
         if (file == null || !file.exists()) {
             Log.w(TAG, "库文件不存在（App 尚未创建数据库？），本轮跳过常驻通知刷新")
-            null
+            ReadResult.Unavailable
         } else {
             SQLiteDatabase.openDatabase(
                 file.absolutePath,
@@ -62,23 +90,38 @@ object OngoingDbReader {
                 val current = readCurrentSemester(db)
                 if (current == null) {
                     Log.i(TAG, "没有当前学期，本轮不排链")
-                    Snapshot(enabled, null, emptyList(), emptyList(), emptyList())
+                    ReadResult.Success(
+                        Snapshot(enabled, null, emptyList(), emptyList(), emptyList())
+                    )
                 } else {
-                    Snapshot(
-                        enabled = enabled,
-                        semester = current.semester,
-                        courses = readCourses(db, current.id),
-                        slots = readSlots(db),
-                        overrides = readOverrides(db, current.id),
+                    ReadResult.Success(
+                        Snapshot(
+                            enabled = enabled,
+                            semester = current.semester,
+                            courses = readCourses(db, current.id),
+                            slots = readSlots(db),
+                            overrides = readOverrides(db, current.id),
+                        )
                     )
                 }
             }
         }
-    } catch (t: Throwable) {
-        // 库损坏 / 被占用 / 权限异常：只记日志，绝不向上抛（Receiver 里抛会闪退）
-        Log.w(TAG, "读取数据库失败，本轮跳过常驻通知刷新", t)
-        null
+    } catch (e: Exception) {
+        if (isTransientLockError(e)) {
+            Log.w(TAG, "数据库正被写入锁定，保留当前通知并等待短延时重试", e)
+            ReadResult.TransientLocked
+        } else {
+            // 库损坏 / 权限异常：只记日志，绝不向上抛（Receiver 里抛会闪退）
+            Log.w(TAG, "读取数据库失败，本轮跳过常驻通知刷新", e)
+            ReadResult.Unavailable
+        }
     }
+
+    /**
+     * 读一次库。返回 null 表示库文件不存在或读取失败（兼容既有调用方）。
+     */
+    fun read(context: Context): Snapshot? =
+        (readResult(context) as? ReadResult.Success)?.snapshot
 
     /** 读表失败（表缺失 / 列改名 / 游标异常）统一日志出口 */
     private fun logReadFailure(tag: String, t: Throwable) {
@@ -106,7 +149,7 @@ object OngoingDbReader {
     private class SemesterRow(val id: Int, val semester: FocusSemester)
 
     private fun readCurrentSemester(db: SQLiteDatabase): SemesterRow? {
-        val rows = readOrEmpty("semesters", ::logReadFailure) {
+        val rows = readOrEmpty("semesters", ::logReadFailure, ::shouldRethrowDbError) {
             db.rawQuery(
                 "SELECT id, name, startDate, totalWeeks FROM semesters " +
                     "WHERE isCurrent = 1 LIMIT 1",
@@ -133,7 +176,7 @@ object OngoingDbReader {
     }
 
     private fun readCourses(db: SQLiteDatabase, semesterId: Int): List<FocusCourse> =
-        readOrEmpty("courses", ::logReadFailure) {
+        readOrEmpty("courses", ::logReadFailure, ::shouldRethrowDbError) {
             db.rawQuery(
                 "SELECT id, name, classroom, dayOfWeek, startSection, endSection, " +
                     "weeksJson, weekType, note FROM courses WHERE semesterId = ? " +
@@ -163,7 +206,7 @@ object OngoingDbReader {
         }
 
     private fun readSlots(db: SQLiteDatabase): List<FocusTimeSlot> =
-        readOrEmpty("time_slots", ::logReadFailure) {
+        readOrEmpty("time_slots", ::logReadFailure, ::shouldRethrowDbError) {
             db.rawQuery(
                 "SELECT section, startTime, endTime FROM time_slots",
                 null,
@@ -184,7 +227,7 @@ object OngoingDbReader {
 
     /** 只取当前学期的调课记录：按课程反查学期，与 Dao.getOverridesBySemester 的联表口径一致 */
     private fun readOverrides(db: SQLiteDatabase, semesterId: Int): List<FocusOverride> =
-        readOrEmpty("course_overrides", ::logReadFailure) {
+        readOrEmpty("course_overrides", ::logReadFailure, ::shouldRethrowDbError) {
             db.rawQuery(
                 "SELECT o.courseId, o.originalWeek, o.targetWeek, o.targetDayOfWeek, " +
                     "o.targetStartSection, o.targetEndSection, o.targetClassroom " +

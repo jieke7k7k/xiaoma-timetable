@@ -60,6 +60,10 @@ class ConflictBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final baseColors = ConflictBlockAppearance.getColors(colorId);
     final actualDark = ConflictBlockAppearance.darkEnd(colorId, intensity);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    // F23②：深色模式下毛玻璃叠加深色底，改用深色磨砂底与浅色文字保证可读对比度
+    final isDarkFrost = isDark && blurEnabled;
+    final textScaler = MediaQuery.textScalerOf(context);
 
     final halfHeight = height / 2;
     final hideTeacher = halfHeight < 50;
@@ -78,7 +82,12 @@ class ConflictBlock extends StatelessWidget {
         ? const EdgeInsets.symmetric(horizontal: 2, vertical: 0)
         : const EdgeInsets.symmetric(horizontal: 3, vertical: 0);
 
-    final frostColor = baseColors.light.withValues(alpha: 0.55);
+    final frostColor = isDarkFrost
+        ? baseColors.dark.withValues(alpha: 0.45)
+        : baseColors.light.withValues(alpha: 0.55);
+    final borderColor = isDarkFrost
+        ? Colors.white.withValues(alpha: 0.42)
+        : const Color(0xFF6B7280);
 
     Widget contentChild = Container(
       width: width,
@@ -93,7 +102,7 @@ class ConflictBlock extends StatelessWidget {
                 end: Alignment.bottomCenter,
                 colors: [baseColors.light, actualDark],
               ),
-        border: Border.all(color: const Color(0xFF6B7280), width: 1.5),
+        border: Border.all(color: borderColor, width: 1.5),
         borderRadius: BorderRadius.circular(8),
       ),
       child: ClipRRect(
@@ -108,7 +117,7 @@ class ConflictBlock extends StatelessWidget {
                 padding: halfPadding,
                 child: CustomPaint(
                   painter: _DashedBottomPainter(
-                    color: const Color(0xFF6B7280),
+                    color: borderColor,
                     strokeWidth: 1.5,
                   ),
                   child: _buildHalfContent(
@@ -117,6 +126,8 @@ class ConflictBlock extends StatelessWidget {
                     hideTeacher: hideTeacher,
                     halfHeight: halfHeight,
                     isSmallScreen: isSmallScreen,
+                    isDarkFrost: isDarkFrost,
+                    textScaler: textScaler,
                     tagFontSize: tagFontSize,
                     nameFontSize: nameFontSize,
                     metaFontSize: metaFontSize,
@@ -136,6 +147,8 @@ class ConflictBlock extends StatelessWidget {
                   hideTeacher: hideTeacher,
                   halfHeight: halfHeight,
                   isSmallScreen: isSmallScreen,
+                  isDarkFrost: isDarkFrost,
+                  textScaler: textScaler,
                   tagFontSize: tagFontSize,
                   nameFontSize: nameFontSize,
                   metaFontSize: metaFontSize,
@@ -167,6 +180,8 @@ class ConflictBlock extends StatelessWidget {
     required bool hideTeacher,
     required double halfHeight,
     required bool isSmallScreen,
+    required bool isDarkFrost,
+    required TextScaler textScaler,
     required double tagFontSize,
     required double nameFontSize,
     required double metaFontSize,
@@ -178,7 +193,9 @@ class ConflictBlock extends StatelessWidget {
     final tag = Container(
       padding: tagPadding,
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.7),
+        color: isDarkFrost
+            ? Colors.black.withValues(alpha: 0.35)
+            : Colors.white.withValues(alpha: 0.7),
         borderRadius: BorderRadius.circular(3),
       ),
       child: Text(
@@ -186,7 +203,9 @@ class ConflictBlock extends StatelessWidget {
         style: TextStyle(
           fontSize: tagFontSize,
           fontWeight: FontWeight.w600,
-          color: const Color(0xFF4B5563),
+          color: isDarkFrost
+              ? Colors.white.withValues(alpha: 0.90)
+              : const Color(0xFF4B5563),
           // 标签是纯中文（「前半学期」/「后半学期」，无下行字母），行高
           // 收到 1.1 也不裁字；不收的话字体自然行高约 1.9 倍，38px 半块
           // 的三行会溢出（见三行分支的注释）。
@@ -197,19 +216,31 @@ class ConflictBlock extends StatelessWidget {
     final nameStyle = TextStyle(
       fontSize: nameFontSize,
       fontWeight: FontWeight.w700,
-      color: const Color(0xFF1F2937),
+      color: isDarkFrost
+          ? Colors.white.withValues(alpha: 0.94)
+          : const Color(0xFF1F2937),
       height: 1.25,
     );
     final metaStyle = TextStyle(
       fontSize: metaFontSize,
       fontWeight: FontWeight.w500,
-      color: const Color(0xFF374151),
+      color: isDarkFrost
+          ? Colors.white.withValues(alpha: 0.78)
+          : const Color(0xFF374151),
       height: 1.25,
     );
-    // 半块太矮（<38px）时两行放不下会溢出（RenderFlex overflow），改成单行：
-    // 标签 + 课名 · 教室（老师名已按 <50 规则藏掉）。单节课的冲突块半块
+
+  // F23①：将文字缩放纳入高度阈值计算，大字号下及时降级为 2 行或 1 行防溢出
+  final tagH = textScaler.scale(tagFontSize) * 1.1;
+  final nameH = textScaler.scale(nameFontSize) * 1.25;
+  final metaH = textScaler.scale(metaFontSize) * 1.25;
+  final availHalfContent = halfHeight - 6.5;
+  final twoLineNeed = (tagH > nameH ? tagH : nameH) + metaH + 2.0;
+  final threeLineNeed = tagH + nameH + metaH + 2.0;
+    // 半块太矮（<38px 或大字号两行放不下）时改成单行：
+    // 标签 + 课名 + 教室（老师名已按 <50 规则藏掉）。单节课的冲突半块
     // 只有约 21px，只能走这一路。
-    if (halfHeight < 38) {
+    if (halfHeight < 38 || availHalfContent < twoLineNeed) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
@@ -247,7 +278,9 @@ class ConflictBlock extends StatelessWidget {
     // （内容区 37.5px）才走这路；够不着时退回两行（标签+课名同行、
     // 教室一行），课名可能被截断，是既定折中，不要硬改出溢出。
     // PDF 不用改：它一直用小屏字号，三行在 ≥38pt 时放得下。
-    if (halfHeight >= (isSmallScreen ? 38 : 44)) {
+    // 半块够高且缩放后放得下三行时标签独占一行（与 PDF 的 _conflictHalfWidget 同口径）
+    if (halfHeight >= (isSmallScreen ? 38 : 44) &&
+        availHalfContent >= threeLineNeed) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.center,
@@ -325,5 +358,6 @@ class _DashedBottomPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _DashedBottomPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
 }

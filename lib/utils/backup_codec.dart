@@ -158,28 +158,48 @@ class BackupCodec {
     if (semesters.isEmpty) {
       throw const BackupFormatException('备份文件中没有学期数据，可能不是「小马课表」的备份文件');
     }
-    // 宽容处理：个别学期缺 id 时补一个不冲突的自造 id（第三方手改的备份可能没有）
-    var nextId = semesters.fold(0, (m, s) => (s.id ?? 0) > m ? s.id! : m) + 1;
+    // 宽容处理：个别学期缺 id 时补一个不冲突的自造 id（第三方手改的备份可能没有）；
+    // 同时校验已有学期 id 唯一性，避免恢复映射互相覆盖（B21）
+    final rawSemesterIds = <int>{};
+    for (final s in semesters) {
+      if (s.id != null && !rawSemesterIds.add(s.id!)) {
+        throw BackupFormatException('备份中存在重复的学期 id（${s.id}），文件可能已损坏');
+      }
+    }
+    var nextId = semesters.fold<int>(0, (m, s) => (s.id ?? 0) > m ? s.id! : m) + 1;
     final fixedSemesters = [
       for (final s in semesters)
         s.id == null ? s.copyWith(id: nextId++) : s,
     ];
 
     final semesterIds = fixedSemesters.map((s) => s.id!).toSet();
-    final timeSlots =
-        _parseList<TimeSlot>(root['timeSlots'], '节次时间', TimeSlot.fromMap);
+    final seenSections = <int>{};
+    final timeSlots = _parseList<TimeSlot>(root['timeSlots'], '节次时间', (m) {
+      final t = TimeSlot.fromMap(m);
+      if (t.section <= 0) {
+        throw '节次编号（${t.section}）必须大于 0';
+      }
+      if (!seenSections.add(t.section)) {
+        throw '存在重复的节次编号（第 ${t.section} 节）';
+      }
+      return t;
+    });
 
-    // 课程：id 必须有（调课记录要靠它映射），所属学期必须存在
+    // 课程：id 必须有且唯一（调课记录要靠它映射），所属学期必须存在
+    final seenCourseIds = <int>{};
     final courses = _parseList<Course>(root['courses'], '课程', (m) {
       final c = Course.fromMap(m);
       if (c.name.trim().isEmpty) throw '课程名为空';
       if (c.id == null) throw '缺少 id 字段';
+      if (!seenCourseIds.add(c.id!)) {
+        throw '存在重复的课程 id（${c.id}）';
+      }
       if (!semesterIds.contains(c.semesterId)) {
         throw '「${c.name}」所属学期(id=${c.semesterId})在备份中不存在，文件可能不完整';
       }
       return c;
     });
-    final courseIds = courses.map((c) => c.id!).toSet();
+    final courseIds = seenCourseIds;
 
     // 调课记录：对应课程必须存在
     final overrides = _parseList<CourseOverride>(

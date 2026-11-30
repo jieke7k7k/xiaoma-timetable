@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,11 +8,10 @@ import '../models/semester.dart';
 import '../models/time_slot.dart';
 import '../models/ui_settings.dart';
 import '../providers/providers.dart';
-import '../services/notification_service.dart';
-import '../services/widget_service.dart';
 import '../ui/app_choice_chip.dart';
 import '../ui/app_styles.dart';
 import '../utils/app_haptics.dart';
+import '../utils/color_schemes.dart';
 import '../utils/conflict_detector.dart';
 import '../utils/ics_parser.dart';
 import '../utils/import_planner.dart';
@@ -123,18 +120,6 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     );
     if (inferred == null) return null;
     return inferred.clamp(1, 30);
-  }
-
-  /// 数据变更后的三项联动（提醒重排 / 备注常驻通知 / 桌面小部件）。
-  ///
-  /// 与 providers 里 `_notifyDataChanged` 同一口径，多补一条备注通知（那份是给
-  /// 课程类变更用的，不含备注通知）。导入一次可能落几十门课，提醒计划、常驻
-  /// 通知、小部件都得重算；三个服务各自读库且内部已捕获异常，fire-and-forget
-  /// 不阻塞完成弹窗。
-  void _notifyDataChanged() {
-    unawaited(NotificationService.instance.rescheduleAll());
-    unawaited(NotificationService.instance.refreshNoteNotice());
-    unawaited(WidgetService.instance.refreshWidgets());
   }
 
   @override
@@ -340,7 +325,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
       // 刷新 provider 让周视图同步
       await ref.read(coursesProvider.notifier).reload();
       // 课程整批换过了：提醒计划 / 常驻通知 / 小部件都要按新数据重算
-      _notifyDataChanged();
+      notifyDataChanged();
 
       // 周次溢出：导入的课最晚周次超过学期总周数时，按用户勾选把总周数补齐。
       // 放在落库成功之后——课程已安全入库，这里失败也不回滚（与作息校准同一策略）。
@@ -355,41 +340,35 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
           // 本页不再自己拼这一串，免得日后一边加了联动另一边忘了
           await ref.read(semestersProvider.notifier).updateSemester(updated);
           extendedTo = updated.totalWeeks;
-          // 再补一次备注通知（providers 那份三联动不含备注通知）
-          _notifyDataChanged();
+          // 总周数变了，再走一次统一联动
+          notifyDataChanged();
         } catch (e) {
           debugPrint('调整学期总周数失败：$e');
         }
       }
 
       // 课程全部导入成功后，按用户选择决定是否用文件作息更新全局作息表。
-      // 架构 A+（全局作息、零迁移）：仅选中「使用读取到的作息」才逐节写库；
-      // 选「仅导入课程」时作息表纹丝不动。写库沿用逐节
-      // for (final ns in newSlots) await notifier.updateSlot(ns)（Dao 无
-      // saveTimeSlots，只有 getTimeSlots + 逐节 updateTimeSlot）。
+      // 架构 A+（全局作息、零迁移）：仅选中「使用读取到的作息」才批量落库；
+      // 选「仅导入课程」时作息表纹丝不动。单事务写完后在下方统一走一次
+      // providers 串行联动，不再每节触发一次 rescheduleAll（F43）。
       // 校准失败（异常）不回滚已导入的课程，仅静默记录日志。
       // 复审 Bug 2：只写有变化的节次（_previewChangedSlots），不写原样带出的节次，
-      // 写库口径与弹窗计数口径对齐。复审 Bug 3：逐节计数，中途异常保留已写入数，
-      // 不清零（弹窗不与事实矛盾）；写过任何一节就重排提醒。
+      // 写库口径与弹窗计数口径对齐。
       var syncedSections = 0;
-      var schedulePartial = false;
       if (_hasScheduleChoice &&
           _scheduleChoice == _ScheduleChoice.useFile &&
           _previewChangedSlots.isNotEmpty) {
         try {
-          final notifier = ref.read(timeSlotsProvider.notifier);
-          for (final ns in _previewChangedSlots) {
-            await notifier.updateSlot(ns);
-            syncedSections++;
-          }
+          await ref
+              .read(timeSlotsProvider.notifier)
+              .updateSlotsBatch(_previewChangedSlots, notify: false);
+          syncedSections = _previewChangedSlots.length;
         } catch (e) {
           debugPrint('作息时间校准失败：$e');
-          schedulePartial = true;
         }
         if (syncedSections > 0) {
-          // 作息变了：提醒按新时间重排。沿用本页 _notifyDataChanged()
-          // （其内即 NotificationService.instance.rescheduleAll()）
-          _notifyDataChanged();
+          // 作息变了：提醒按新时间重排，走 providers 的统一串行联动
+          notifyDataChanged();
         }
       }
 
@@ -417,8 +396,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
                   // 选「使用读取到的作息」时只用一句话汇总，不再逐条罗列（3.5）
                   if (syncedSections > 0) ...[
                     const SizedBox(height: 12),
-                    Text('已同步更新 $syncedSections 个节次的默认上下课时间'
-                        '${schedulePartial ? '（部分同步失败）' : ''}'),
+                    Text('已同步更新 $syncedSections 个节次的默认上下课时间'),
                   ],
                 ],
               ),
@@ -485,18 +463,17 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
   }
 
   /// 把比对出的作息差异写库（只写有差异的节次，与 227 校准同一口径，
-  /// 走 provider 保持状态同步），再按推算出的明显空档同步午间/晚间带子。
+  /// 走 provider 单事务批量落库并统一触发一次串行联动），再按推算出的明显空档同步午间/晚间带子。
   /// 无明显空档时带子保持原样。
   Future<void> _applyTimeSlotDiff(TimeSlotCompareResult compare) async {
     final changedSections = compare.diffs.map((d) => d.section).toSet();
-    final notifier = ref.read(timeSlotsProvider.notifier);
-    var written = 0;
-    for (final slot in compare.mergedSlots) {
-      if (!changedSections.contains(slot.section)) continue;
-      await notifier.updateSlot(slot);
-      written++;
+    final toWrite = <TimeSlot>[
+      for (final slot in compare.mergedSlots)
+        if (changedSections.contains(slot.section)) slot,
+    ];
+    if (toWrite.isNotEmpty) {
+      await ref.read(timeSlotsProvider.notifier).updateSlotsBatch(toWrite);
     }
-    if (written > 0) _notifyDataChanged();
     // 仅当推算出明显午间/晚间空档时同步更新带子；无明显空档时保持原样
     if (compare.breakBands.hasLunch || compare.breakBands.hasDinner) {
       await _applyBreakBands(compare.breakBands);
@@ -699,6 +676,8 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
       detectedCurrentWeek: detectedWeek,
       today: today,
     );
+    final firstDate = DateTime(today.year - 1, 1, 1);
+    final lastDate = DateTime(today.year + 1, 12, 31);
     DateTime pickedDate = suggested;
 
     // WB_SPEC_256 §3.4 / §7：迁移至 AppDialog + AppDialogAction
@@ -712,7 +691,8 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
 
             return AppDialog(
               title: '当前周数不一致',
-              content: Column(
+              content: SingleChildScrollView(
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -726,9 +706,10 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
                     onTap: () async {
                       final d = await showDatePicker(
                         context: context,
-                        initialDate: pickedDate,
-                        firstDate: DateTime(today.year - 1, 1, 1),
-                        lastDate: DateTime(today.year + 1, 12, 31),
+                        initialDate: TermStartDateHelper.clampDate(
+                            pickedDate, firstDate, lastDate),
+                        firstDate: firstDate,
+                        lastDate: lastDate,
                         helpText: '重新选择第 1 周开学日期',
                       );
                       if (d != null) {
@@ -766,6 +747,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
                   ),
                 ],
               ),
+            ),
               actions: [
                 AppDialogAction(
                   label: '仍用原日期',
@@ -791,9 +773,23 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
   Future<void> _saveStartDate(Semester target, DateTime date) async {
     final iso =
         '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    Semester latest = target;
+    if (target.id != null) {
+      try {
+        final semesters = await ref.read(semestersProvider.future);
+        for (final s in semesters) {
+          if (s.id == target.id) {
+            latest = s;
+            break;
+          }
+        }
+      } catch (_) {
+        // 读取列表失败时退回原对象，不阻断开学日期写入
+      }
+    }
     await ref
         .read(semestersProvider.notifier)
-        .updateSemester(target.copyWith(startDate: iso));
+        .updateSemester(latest.copyWith(startDate: iso));
   }
 
   /// WB_SPEC_246 §1：扫描目标学期全部课程，发现同名周数不一致时弹窗提醒。
@@ -863,6 +859,9 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
       });
 
       await ref.read(coursesProvider.notifier).reload();
+      if (changed > 0) {
+        notifyDataChanged();
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('已统一 $changed 门课的周数')),
@@ -1073,6 +1072,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
   Widget build(BuildContext context) {
     // 防误触返回：草稿非空时先弹窗确认，避免辛苦核对的成果被一次滑动丢掉
     final inferred = _inferredTotalWeeks;
+    final ui = ref.watch(uiSettingsProvider).valueOrNull ?? const UiSettings();
     // 未读到作息提示的口径与 _checkAndPromptTimeSlots 一致：pickPreferredSlots
     // 返回 null 或空列表都表示没读到（它永不返回空列表，isEmpty 是防御性判断）。
     final preferredTimeSlots = TimeSlotsChecker.pickPreferredSlots(
@@ -1205,6 +1205,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
                         final draft = _drafts[index];
                         return _DraftCard(
                           course: draft,
+                          colorScheme: ui.colorScheme,
                           onTap: () => _editDraft(index),
                           onDelete: () => _removeDraft(index),
                         );
@@ -1270,11 +1271,13 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
 class _DraftCard extends StatelessWidget {
   const _DraftCard({
     required this.course,
+    required this.colorScheme,
     required this.onTap,
     required this.onDelete,
   });
 
   final Course course;
+  final CourseColorScheme colorScheme;
   final VoidCallback onTap;
   final VoidCallback onDelete;
 
@@ -1282,6 +1285,11 @@ class _DraftCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final displayColor = resolveCourseDisplayColor(
+      course.colorValue,
+      colorScheme,
+      Theme.of(context).brightness,
+    );
     return Card(
       margin: EdgeInsets.zero,
       child: ListTile(
@@ -1289,7 +1297,7 @@ class _DraftCard extends StatelessWidget {
           width: 14,
           height: 42,
           decoration: BoxDecoration(
-            color: Color(course.colorValue),
+            color: displayColor,
             // 色条是微小装饰元素，4px 微圆角不便归入 AppRadii 体系
             borderRadius: BorderRadius.circular(4),
           ),

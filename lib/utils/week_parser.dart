@@ -80,7 +80,7 @@ class WeekParser {
           weeks.add(w);
         }
       } else {
-        // 单周形式：3
+        // 单周形式：3（与区间分支同口径校验单双周后缀，避免「2单周」「3双周」静默通过，B27）
         final w = int.tryParse(rangeStr);
         if (w == null) {
           throw WeekParseException('「$rangeStr」不是有效周次，正确写法如 1-16 或 3');
@@ -88,6 +88,8 @@ class WeekParser {
         if (w < 1 || w > maxWeeks) {
           throw WeekParseException('周次须在 1~$maxWeeks 之间，「$rangeStr」超出范围');
         }
+        if (partType == oddWeek && w.isEven) continue;
+        if (partType == evenWeek && w.isOdd) continue;
         weeks.add(w);
       }
     }

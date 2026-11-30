@@ -161,6 +161,13 @@ class CourseCard extends StatelessWidget {
             timeSlots: timeSlots,
           )
         : '';
+    final hasBadge = badgeText != null && badgeText!.isNotEmpty;
+    final fallbackMaxLines = (course.endSection - course.startSection + 1) == 1
+        ? 4
+        : 8;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final nameLineH = textScaler.scale(_nameSize) * 1.15;
+    final subLineH = textScaler.scale(_subSize) * 1.1;
     return Opacity(
       opacity: dimmed ? 0.35 : 1,
       child: Material(
@@ -171,99 +178,101 @@ class CourseCard extends StatelessWidget {
           onTap: onTap,
           onLongPress: onLongPress,
           customBorder: shape,
-          child: Stack(
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                // 名称、教室、老师、备注拼成一个富文本整体展示：单节卡片高度
-                // 有限时由 maxLines 统一截断省略，避免多 Text 纵向堆叠溢出。
-                // 备注用斜体小字跟在最后（1.1.1 起替代原右上角小圆点）。
-                child: Text.rich(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // F22②：结合实际格高与文字缩放动态计算可完整显示的行数，防半行裁切
+          final availH = constraints.maxHeight - 8.0;
+          final dynamicMaxLines = availH <= nameLineH
+              ? 1
+              : (1 +
+                      ((availH - nameLineH) / subLineH).floor())
+                  .clamp(1, fallbackMaxLines);
+          return Padding(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  if (hasBadge)
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 3),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 4, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          borderRadius:
+                              BorderRadius.circular(AppRadii.chip),
+                        ),
+                        child: Text(
+                          badgeText!,
+                          style: TextStyle(
+                            color: badgeFg,
+                            fontSize:
+                                (10 * textScale).clamp(8.0, 13.0),
+                            fontWeight: FontWeight.bold,
+                            height: 1.15,
+                          ),
+                        ),
+                      ),
+                    ),
                   TextSpan(
-                    children: [
-                      TextSpan(
-                        text: displayName,
-                        style: TextStyle(
-                          color: titleColor,
-                          fontSize: _nameSize,
-                          fontWeight: FontWeight.w600,
-                          height: 1.15,
-                        ),
-                      ),
-                      if (displayCellTime.isNotEmpty)
-                        TextSpan(
-                          text: '\n$displayCellTime',
-                          style: TextStyle(
-                            color: subtitleColor,
-                            fontSize: _subSize,
-                            height: 1.1,
-                          ),
-                        ),
-                      if (displayClassroom.isNotEmpty)
-                        TextSpan(
-                          text: '\n$displayClassroom',
-                          style: TextStyle(
-                            color: subtitleColor,
-                            fontSize: _subSize,
-                            height: 1.1,
-                          ),
-                        ),
-                      if (showTeacher &&
-                          course.teacher != null &&
-                          course.teacher!.isNotEmpty)
-                        TextSpan(
-                          text: '\n${course.teacher!}',
-                          style: TextStyle(
-                            color: subtitleColor,
-                            fontSize: _subSize,
-                            height: 1.1,
-                          ),
-                        ),
-                      if (showNote && noteText.isNotEmpty)
-                        TextSpan(
-                          text: '\n$noteText',
-                          style: TextStyle(
-                            color: subtitleColor,
-                            fontSize: _subSize,
-                            fontStyle: FontStyle.italic,
-                            height: 1.1,
-                          ),
-                        ),
-                    ],
+                    text: displayName,
+                    style: TextStyle(
+                      color: titleColor,
+                      fontSize: _nameSize,
+                      fontWeight: FontWeight.w600,
+                      height: 1.15,
+                    ),
                   ),
-                  maxLines: (course.endSection - course.startSection + 1) == 1
-                      ? 4
-                      : 8,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              // 右上角角标（多课「+N」/ 调课「调」）
-              if (badgeText != null && badgeText!.isNotEmpty)
-                Positioned(
-                  top: 4,
-                  right: 4,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: badgeBg,
-                      borderRadius: BorderRadius.circular(AppRadii.chip),
-                    ),
-                    child: Text(
-                      badgeText!,
+                  if (displayCellTime.isNotEmpty)
+                    TextSpan(
+                      text: '\n$displayCellTime',
                       style: TextStyle(
-                        color: badgeFg,
-                        fontSize: (10 * textScale).clamp(8.0, 13.0),
-                        fontWeight: FontWeight.bold,
-                        height: 1.2,
+                        color: subtitleColor,
+                        fontSize: _subSize,
+                        height: 1.1,
                       ),
                     ),
-                  ),
-                ),
-            ],
-          ),
+                  if (displayClassroom.isNotEmpty)
+                    TextSpan(
+                      text: '\n$displayClassroom',
+                      style: TextStyle(
+                        color: subtitleColor,
+                        fontSize: _subSize,
+                        height: 1.1,
+                      ),
+                    ),
+                  if (showTeacher &&
+                      course.teacher != null &&
+                      course.teacher!.isNotEmpty)
+                    TextSpan(
+                      text: '\n${course.teacher!}',
+                      style: TextStyle(
+                        color: subtitleColor,
+                        fontSize: _subSize,
+                        height: 1.1,
+                      ),
+                    ),
+                  if (showNote && noteText.isNotEmpty)
+                    TextSpan(
+                      text: '\n$noteText',
+                      style: TextStyle(
+                        color: subtitleColor,
+                        fontSize: _subSize,
+                        fontStyle: FontStyle.italic,
+                        height: 1.1,
+                      ),
+                    ),
+                ],
+              ),
+              maxLines: dynamicMaxLines,
+              overflow: TextOverflow.ellipsis,
+            ),
+          );
+        },
+      ),
         ),
       ),
     );

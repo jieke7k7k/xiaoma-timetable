@@ -14,6 +14,7 @@ import '../utils/color_schemes.dart';
 import '../utils/conflict_detector.dart';
 import '../utils/morandi_palette.dart';
 import '../utils/same_name_weeks.dart';
+import '../utils/term_start_date_helper.dart';
 import '../utils/week_parser.dart';
 import '../widgets/app_dialog.dart';
 import '../widgets/select_time_sheet.dart';
@@ -91,6 +92,31 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
 
   /// 只跑一次加载（[didChangeDependencies] 可能被多次调用）
   bool _loadStarted = false;
+
+  /// F40：跟踪最近一次脏态与返回弹窗防重入标志，文本输入首次变脏/还原时及时刷新
+  /// PopScope.canPop，避免仅改文本 rebuild 导致返回拦截失效
+  bool _lastDirty = false;
+  bool _handlingPop = false;
+
+  /// F40：用户在返回弹窗里选定「放弃」或保存成功后置 true 放行本次返回，
+  /// 避免 canPop 仍为 false 时 Navigator.pop 被 PopScope 再次拦截
+  bool _allowPop = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController.addListener(_onFormTextChanged);
+    _teacherController.addListener(_onFormTextChanged);
+    _classroomController.addListener(_onFormTextChanged);
+    _noteController.addListener(_onFormTextChanged);
+  }
+
+  void _onFormTextChanged() {
+    final dirty = _isDirty;
+    if (dirty != _lastDirty && mounted) {
+      setState(() => _lastDirty = dirty);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -220,6 +246,10 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
 
   @override
   void dispose() {
+    _nameController.removeListener(_onFormTextChanged);
+    _teacherController.removeListener(_onFormTextChanged);
+    _classroomController.removeListener(_onFormTextChanged);
+    _noteController.removeListener(_onFormTextChanged);
     _nameController.dispose();
     _teacherController.dispose();
     _classroomController.dispose();
@@ -371,6 +401,7 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
       return false;
     }
     final newName = _nameController.text.trim();
+    var confirmedMerge = false;
     // 改名撞车：保存前先确认要不要把两门课合并管理（规格第 10.1 节）
     if (_editId != null &&
         newName != _originalCourseName &&
@@ -386,6 +417,7 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
       );
       if (go != true) return false;
       if (!mounted) return false;
+      confirmedMerge = true;
     }
     final course = Course(
       id: _editId,
@@ -428,7 +460,9 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
     setState(() => _saving = true);
     try {
       if (_editId == null) {
-        await ref.read(coursesProvider.notifier).addCourse(course);
+        final newId =
+            await ref.read(coursesProvider.notifier).addCourse(course);
+        _initialCourse = course.copyWith(id: newId);
         if (mounted && popOnSuccess) {
           // 先取 messenger 再 pop：pop 之后 context 已失效，不能再往上找祖先
           final messenger = ScaffoldMessenger.of(context);
@@ -440,7 +474,22 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
       // 保存前重拉一次兄弟时段：进页面/切换时的快照可能已过期（别的页面删了某时段），
       // 用快照直接写事务会静默半同步（Kimi 复审 Bug 2）
       await _reloadSiblings();
-      final siblings = _buildSiblingsToSync(course);
+      final targets = List<Course>.of(_siblings);
+      // F41：确认合并同名课程时，将目标名称对应的已有时段一并纳入本次同步集合
+      if (confirmedMerge) {
+        final all = ref.read(coursesProvider).valueOrNull ?? const <Course>[];
+        final seenIds = <int>{
+          if (_editId != null) _editId!,
+          for (final s in targets)
+            if (s.id != null) s.id!,
+        };
+        for (final c in all) {
+          if (c.name == newName && c.id != null && seenIds.add(c.id!)) {
+            targets.add(c);
+          }
+        }
+      }
+      final siblings = _buildSiblingsToSync(course, targets: targets);
       // 一次事务写多行：当前时段整行 + 每个兄弟时段只覆盖 5 个共享字段
       final written = await ref
           .read(coursesProvider.notifier)
@@ -448,11 +497,17 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
       // 保存成功后把「原课程名」更新为保存后的名字，后续切换/再保存都以它为准
       _originalCourseName = course.name;
       final expected = siblings.length + 1;
+      // 先算 Toast 文案：_savedToast 读 _colorChanged（以 _initialCourse 的
+      // 保存前原值为基准）；刷新 _initialCourse 后 _colorChanged 即为 false，
+      // 「颜色仅应用于当前时段」会被常规同步文案顶掉（F40 落盘回归，265 补）。
+      final toast = _savedToast(written, expected);
+      // 同步刷新脏态基准：否则保存成功后 _isDirty 仍为真，返回还会再弹确认框
+      _initialCourse = course;
       if (mounted && popOnSuccess) {
         final messenger = ScaffoldMessenger.of(context);
         Navigator.pop(context);
         messenger.showSnackBar(
-          SnackBar(content: Text(_savedToast(written, expected))),
+          SnackBar(content: Text(toast)),
         );
       }
       return true;
@@ -487,9 +542,10 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
   ///   颜色、且内联行选了「应用至本课程全部」时，兄弟行才换成 [updated] 的新颜色；
   ///   没改颜色、或选了「仅改本节」时，兄弟行保留自己库里的 colorValue 不动
   ///   ——否则「只改个老师」会把各时段各自的颜色一起洗掉。
-  List<Course> _buildSiblingsToSync(Course updated) {
+  List<Course> _buildSiblingsToSync(Course updated, {List<Course>? targets}) {
     final base = _initialCourse;
-    if (base == null || _siblings.isEmpty) return const [];
+    final list = targets ?? _siblings;
+    if (base == null || list.isEmpty) return const [];
     String norm(String? v) => (v ?? '').trim();
     final classroomTouched =
         _classroomController.text.trim() != norm(base.classroom);
@@ -503,7 +559,7 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
         updated.weekType != base.weekType;
     final syncWeeks = weeksTouched && _syncWeeksToAll;
     return [
-      for (final s in _siblings)
+      for (final s in list)
         Course(
           id: s.id,
           semesterId: s.semesterId,
@@ -590,14 +646,16 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
   }
 
   /// 三选确认框（左一右二：最左「取消」，右侧「放弃」红字 + 「保存」实心）
-  Future<String?> _askUnsavedChoice() {
+  Future<String?> _askUnsavedChoice({
+    String message = '切换前是否先保存当前改动？',
+  }) {
     return showDialog<String>(
       context: context,
       builder: (ctx) {
         final scheme = Theme.of(ctx).colorScheme;
         return AppDialog(
           title: '当前时段有未保存的改动',
-          content: const AppDialogText('切换前是否先保存当前改动？'),
+          content: AppDialogText(message),
           actions: [
             Row(
               children: [
@@ -702,16 +760,21 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
     return '${d.year}年${d.month}月${d.day}日';
   }
 
+  static final _examMinDate = DateTime(2020, 1, 1);
+  static final _examMaxDate = DateTime(2035, 12, 31);
+
   /// 选择考试日期（可反复改，也可通过右侧按钮清除）
   Future<void> _pickExamDate() async {
-    final initial = _examDate != null
+    final raw = _examDate != null
         ? DateTime.fromMillisecondsSinceEpoch(_examDate!)
         : DateTime.now();
+    final initial =
+        TermStartDateHelper.clampDate(raw, _examMinDate, _examMaxDate);
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2035),
+      firstDate: _examMinDate,
+      lastDate: _examMaxDate,
       helpText: '选择考试日期',
     );
     // 用户取消（返回 null）不动现有值
@@ -723,9 +786,13 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
   /// 一条「其他时段」的展示文案：周X 第 a-b 节 · 1-16 周（格式与详情/搜索页一致）
   String _slotText(Course c) {
     final weeks = WeekParser.toText(c.weeks, c.weekType);
-    return '周${'一二三四五六日'[c.dayOfWeek - 1]} '
-        '第${c.startSection}-${c.endSection}节'
-        '${weeks.isEmpty ? '' : ' · $weeks 周'}';
+    final sectionText = c.startSection == c.endSection
+        ? '第${c.startSection}节'
+        : '第${c.startSection}-${c.endSection}节';
+    final weeksText = weeks.isEmpty
+        ? ''
+        : (weeks.endsWith('周') ? ' · $weeks' : ' · $weeks 周');
+    return '周${'一二三四五六日'[c.dayOfWeek - 1]} $sectionText$weeksText';
   }
 
   /// 改色内联行（第 12.2 节改法 2）：36dp 高，一行放下「已更改颜色」＋二选一
@@ -798,6 +865,8 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
 
   @override
   Widget build(BuildContext context) {
+    final dirty = _isDirty;
+    _lastDirty = dirty;
     if (_loading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
@@ -830,7 +899,34 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
           : mapped;
     }
 
-    return Scaffold(
+    return PopScope(
+      canPop: _allowPop || (!_isDirty && !_saving),
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop || _saving || _handlingPop) return;
+        if (!_isDirty) {
+          if (mounted) Navigator.pop(context);
+          return;
+        }
+        _handlingPop = true;
+        try {
+          final choice = await _askUnsavedChoice(
+            message: '退出前是否先保存当前改动？',
+          );
+          if (choice == null) return;
+          if (choice == 'save') {
+            final ok = await _save(popOnSuccess: false);
+            if (!ok) return;
+          }
+          if (!mounted) return;
+          setState(() => _allowPop = true);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) Navigator.pop(context);
+          });
+        } finally {
+          _handlingPop = false;
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
         // WB_SPEC_256 §6.2：移除顶栏右侧 TextButton「保存」，仅保留底部固定 48dp 主按钮
         title: Text(_editId == null ? '新建课程' : '编辑课程'),
@@ -1180,6 +1276,7 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -1216,46 +1313,51 @@ class _ColorDot extends StatelessWidget {
     final checkColor = isDark
         ? const Color(MorandiPalette.darkTextColor)
         : const Color(MorandiPalette.textColor);
-    return GestureDetector(
-      // WB_SPEC_235 §7：色板色块 = 选择档（编辑页改色）
-      onTap: () {
-        AppHaptics.select();
-        onTap();
-      },
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: dotColor,
-              // 色板圆点是正圆（半径=宽高一半），不属于 AppRadii 圆角体系
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: selected
-                    ? Theme.of(context).colorScheme.primary
-                    : Colors.transparent,
-                width: 2.5,
-              ),
-            ),
-            child: selected ? Icon(Icons.check, size: 18, color: checkColor) : null,
-          ),
-          if (occupied && !selected)
-            Positioned(
-              right: 5,
-              bottom: 5,
-              child: Container(
-                key: const ValueKey('color-occupied-dot'),
-                width: 4,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  borderRadius: BorderRadius.circular(2),
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: occupied ? '课程颜色（已被其他课程使用）' : '课程颜色',
+      child: GestureDetector(
+        // WB_SPEC_235 §7：色板色块 = 选择档（编辑页改色）
+        onTap: () {
+          AppHaptics.select();
+          onTap();
+        },
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: dotColor,
+                // 色板圆点是正圆（半径=宽高一半），不属于 AppRadii 圆角体系
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: selected
+                      ? Theme.of(context).colorScheme.primary
+                      : Colors.transparent,
+                  width: 2.5,
                 ),
               ),
+              child: selected ? Icon(Icons.check, size: 18, color: checkColor) : null,
             ),
-        ],
+            if (occupied && !selected)
+              Positioned(
+                right: 5,
+                bottom: 5,
+                child: Container(
+                  key: const ValueKey('color-occupied-dot'),
+                  width: 4,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

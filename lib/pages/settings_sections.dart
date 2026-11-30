@@ -31,6 +31,8 @@ import '../utils/ics_export.dart';
 import '../utils/morandi_palette.dart';
 import '../utils/override_effect.dart';
 import '../utils/slot_layout.dart';
+import '../utils/term_start_date_helper.dart';
+import '../utils/week_calc.dart';
 import '../widgets/app_dialog.dart';
 import '../widgets/course_card.dart';
 import '../widgets/empty_state.dart';
@@ -176,15 +178,21 @@ class SemesterSettingsPage extends ConsumerWidget {
     WidgetRef ref,
     String current,
   ) async {
-    final initial = DateTime.tryParse(current) ?? DateTime.now();
+    final rawInitial = DateTime.tryParse(current) ?? DateTime.now();
+    final initial = TermStartDateHelper.clampDate(
+      rawInitial,
+      DateTime(2020, 1, 1),
+      DateTime(2035, 12, 31),
+    );
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2035),
+      firstDate: DateTime(2020, 1, 1),
+      lastDate: DateTime(2035, 12, 31),
       helpText: '选择开学日期',
     );
     if (picked == null) return;
+    final aligned = WeekCalc.alignToMonday(picked);
     final old = ref.read(currentSemesterProvider).value;
     if (old == null) return;
     try {
@@ -192,7 +200,7 @@ class SemesterSettingsPage extends ConsumerWidget {
       // → 刷列表 → 浏览周钳制 → 提醒重排 / 常驻通知 / 小部件三联动，
       // 与管理页改同一门数据走同一条路，口径不再分叉
       await ref.read(semestersProvider.notifier).updateSemester(
-            old.copyWith(startDate: DateFormat('yyyy-MM-dd').format(picked)),
+            old.copyWith(startDate: DateFormat('yyyy-MM-dd').format(aligned)),
           );
       if (context.mounted) {
         ScaffoldMessenger.of(context)
@@ -211,44 +219,13 @@ class SemesterSettingsPage extends ConsumerWidget {
     WidgetRef ref,
     int current,
   ) async {
-    final controller = TextEditingController(text: '$current');
     final result = await showDialog<int>(
       context: context,
-      builder: (ctx) => AppDialog(
-        title: '设置总周数',
-        content: TextField(
-          controller: controller,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(hintText: '如 20', suffixText: '周'),
-        ),
-        actions: [
-          // WB_SPEC_235 跟进 §1-15 / §4：弹窗按钮走标准 action 构造
-          AppDialogAction(
-            label: '取消',
-            onPressed: () => Navigator.pop(ctx),
-          ),
-          AppDialogAction(
-            label: '保存',
-            primary: true,
-            // 保存类 → 中档（§2）
-            haptic: AppDialogHaptic.medium,
-            onPressed: () {
-              final v = int.tryParse(controller.text.trim());
-              if (v == null || v < 1 || v > 30) {
-                ScaffoldMessenger.of(
-                  ctx,
-                ).showSnackBar(const SnackBar(content: Text('请输入 1~30 之间的周数')));
-                return;
-              }
-              Navigator.pop(ctx, v);
-            },
-          ),
-        ],
-      ),
+      builder: (_) => _TotalWeeksEditDialog(initialWeeks: current),
     );
     if (result == null) return;
     final notifier = ref.read(currentSemesterProvider.notifier);
-    final old = ref.read(currentSemesterProvider).value;
+    final old = ref.read(currentSemesterProvider).valueOrNull;
     if (old == null) return;
     try {
       await notifier.updateSemester(old.copyWith(totalWeeks: result));
@@ -262,6 +239,71 @@ class SemesterSettingsPage extends ConsumerWidget {
             .showSnackBar(SnackBar(content: Text('保存失败：$e')));
       }
     }
+  }
+}
+
+/// 总周数编辑弹窗（F48②）：独立 StatefulWidget 持有并在 dispose 释放控制器，
+/// 校验失败改为输入框内联 errorText，避免 SnackBar 落在弹窗背后。
+class _TotalWeeksEditDialog extends StatefulWidget {
+  const _TotalWeeksEditDialog({required this.initialWeeks});
+  final int initialWeeks;
+
+  @override
+  State<_TotalWeeksEditDialog> createState() => _TotalWeeksEditDialogState();
+}
+
+class _TotalWeeksEditDialogState extends State<_TotalWeeksEditDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: '${widget.initialWeeks}');
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final v = int.tryParse(_controller.text.trim());
+    if (v == null || v < 1 || v > 30) {
+      setState(() => _errorText = '请输入 1~30 之间的周数');
+      return;
+    }
+    Navigator.pop(context, v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppDialog(
+      title: '设置总周数',
+      content: TextField(
+        controller: _controller,
+        keyboardType: TextInputType.number,
+        decoration: InputDecoration(
+          hintText: '如 20',
+          suffixText: '周',
+          errorText: _errorText,
+        ),
+        onChanged: (_) {
+          if (_errorText != null) setState(() => _errorText = null);
+        },
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        // WB_SPEC_235 跟进 §1-15 / §4：弹窗按钮走标准 action 构造
+        AppDialogAction(
+          label: '取消',
+          onPressed: () => Navigator.pop(context),
+        ),
+        AppDialogAction(
+          label: '保存',
+          primary: true,
+          // 保存类 → 中档（§2）
+          haptic: AppDialogHaptic.medium,
+          onPressed: _submit,
+        ),
+      ],
+    );
   }
 }
 
@@ -668,11 +710,18 @@ class _RemindersSettingsPageState extends ConsumerState<RemindersSettingsPage>
 /// 数据备份与换机子页：导入课表 / 学期管理 / 备份到文件 / 从备份恢复 /
 /// 导出课表（ICS）/ 数据管理，共 6 行（2.0.2 起由「高级与数据」拆解并入；
 /// 2.1.7 WB_SPEC_218 第 ③/④ 节改名为「数据备份与换机」，顶部加纯本地存储提示条）。
-class DataSettingsPage extends ConsumerWidget {
+class DataSettingsPage extends ConsumerStatefulWidget {
   const DataSettingsPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DataSettingsPage> createState() => _DataSettingsPageState();
+}
+
+class _DataSettingsPageState extends ConsumerState<DataSettingsPage> {
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
     // WB_SPEC_222：组内分隔线颜色取自当前主题。
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
@@ -731,11 +780,14 @@ class DataSettingsPage extends ConsumerWidget {
               message: '将全部数据导出为 JSON 文件，用于换机或重装恢复',
             ),
             trailing: const _Chevron(),
+            enabled: !_busy,
             // WB_SPEC_235 跟进：设置子页入口行 = 轻点档
-            onTap: () {
-              AppHaptics.tap();
-              _exportBackup(context);
-            },
+            onTap: _busy
+                ? null
+                : () {
+                    AppHaptics.tap();
+                    _exportBackup(context);
+                  },
             enableFeedback: false,
           ),
           Divider(
@@ -754,11 +806,14 @@ class DataSettingsPage extends ConsumerWidget {
               titleColor: scheme.error,
             ),
             trailing: const _Chevron(),
+            enabled: !_busy,
             // WB_SPEC_235 跟进：设置子页入口行 = 轻点档
-            onTap: () {
-              AppHaptics.tap();
-              _restoreBackup(context, ref);
-            },
+            onTap: _busy
+                ? null
+                : () {
+                    AppHaptics.tap();
+                    _restoreBackup(context, ref);
+                  },
             enableFeedback: false,
           ),
           Divider(
@@ -775,11 +830,14 @@ class DataSettingsPage extends ConsumerWidget {
               message: '将当前学期课表导出为日历文件，可分享或导入其他日历应用',
             ),
             trailing: const _Chevron(),
+            enabled: !_busy,
             // WB_SPEC_235 跟进：设置子页入口行 = 轻点档
-            onTap: () {
-              AppHaptics.tap();
-              _exportIcs(context, ref);
-            },
+            onTap: _busy
+                ? null
+                : () {
+                    AppHaptics.tap();
+                    _exportIcs(context, ref);
+                  },
             enableFeedback: false,
           ),
           Divider(
@@ -815,6 +873,8 @@ class DataSettingsPage extends ConsumerWidget {
   /// 导出 JSON 全量备份：读库组装（含自定义字体）→ 用户选保存位置 → 落盘。
   /// 用户取消（返回 null）不算失败，静默返回。
   Future<void> _exportBackup(BuildContext context) async {
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
       final bundle = await BackupService.instance.buildBackup(
         now: DateTime.now(),
@@ -838,6 +898,8 @@ class DataSettingsPage extends ConsumerWidget {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('备份导出失败：$e')));
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -854,6 +916,8 @@ class DataSettingsPage extends ConsumerWidget {
   /// 从备份恢复：选文件 → 内存校验 → 二次确认（覆盖现有数据）→ 单事务恢复。
   /// 校验发生在确认弹窗之前，因此格式错误时数据库完全没被碰过，现有数据无损。
   Future<void> _restoreBackup(BuildContext context, WidgetRef ref) async {
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
       final path = await BackupService.instance.pickJsonFile();
       if (path == null) return;
@@ -872,21 +936,41 @@ class DataSettingsPage extends ConsumerWidget {
       );
       if (confirmed != true || !context.mounted) return;
 
-      // 恢复期间用对话框遮罩，防止重复点击或误以为卡死
+      // 恢复期间用对话框遮罩，禁止外部点击与系统返回键提前关闭，避免误 pop 掉设置页（F49①）
+      var dialogOpen = true;
+      var shouldClose = false;
+      var closeScheduled = false;
+      BuildContext? dialogCtx;
       final closing = showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (ctx) => const AppDialog(
-          title: '正在恢复',
-          content: Row(
-            children: [
-              CircularProgressIndicator(),
-              SizedBox(width: 20),
-              Text('正在恢复…'),
-            ],
-          ),
-        ),
-      );
+        builder: (ctx) {
+          dialogCtx = ctx;
+          // A3：restore 若在首帧前已完成，dialogCtx 仍为 null，现有 pop 会跳过；
+          // builder 跑到时 shouldClose 已真，post-frame 调度一次 pop，避免永久等待。
+          if (shouldClose && !closeScheduled) {
+            closeScheduled = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (dialogCtx != null && dialogCtx!.mounted) {
+                Navigator.of(dialogCtx!).pop();
+              }
+            });
+          }
+          return const PopScope(
+            canPop: false,
+            child: AppDialog(
+              title: '正在恢复',
+              content: Row(
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(width: 20),
+                  Text('正在恢复…'),
+                ],
+              ),
+            ),
+          );
+        },
+      ).whenComplete(() => dialogOpen = false);
       RestoreSummary? summary;
       Object? error;
       try {
@@ -894,8 +978,11 @@ class DataSettingsPage extends ConsumerWidget {
       } catch (e) {
         error = e;
       }
-      // 无论成败先关进度框；事务失败会整体回滚，现有数据完好
-      if (context.mounted) Navigator.of(context).pop();
+      // 无论成败先关进度框（仅关闭进度框自身路由）；事务失败会整体回滚，现有数据完好
+      shouldClose = true;
+      if (dialogOpen && dialogCtx != null && dialogCtx!.mounted) {
+        Navigator.of(dialogCtx!).pop();
+      }
       await closing;
       if (error != null || summary == null) {
         if (context.mounted) {
@@ -918,7 +1005,12 @@ class DataSettingsPage extends ConsumerWidget {
       ref.invalidate(notesProvider);
       ref.invalidate(courseOverridesProvider);
       ref.invalidate(segmentSettingsProvider);
+      ref.invalidate(bandSettingsProvider);
       ref.invalidate(uiSettingsProvider);
+      ref.invalidate(menuConfigProvider);
+      ref.invalidate(autoCollapseWeekendProvider);
+      ref.invalidate(showOtherWeeksProvider);
+      ref.invalidate(onboardingDoneProvider);
       ref.read(displayWeekProvider.notifier).goToday();
       // 通知/常驻通知/小组件基于恢复后的数据重排刷新（内部均已捕获异常）。
       // 提醒重排与常驻通知重建必须串行：rescheduleAll 的 cancelAll 会连课程常驻
@@ -943,29 +1035,37 @@ class DataSettingsPage extends ConsumerWidget {
           SnackBar(content: Text('恢复失败：$e\n现有数据未受影响，可放心重试')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   /// 导出当前学期课表为 ICS 日历文件（逐周展开，每次上课一个事件）
   Future<void> _exportIcs(BuildContext context, WidgetRef ref) async {
-    final semester = ref.read(currentSemesterProvider).value;
-    if (semester == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('尚未加载当前学期，请稍后再试')));
-      return;
-    }
-    final courses = ref.read(coursesProvider).value;
-    if (courses == null || courses.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('当前学期没有课程，无需导出')));
-      return;
-    }
+    if (_busy) return;
+    setState(() => _busy = true);
     try {
+      final semester = ref.read(currentSemesterProvider).valueOrNull;
+      if (semester == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('尚未加载当前学期，请稍后再试')));
+        }
+        return;
+      }
+      final courses = ref.read(coursesProvider).valueOrNull;
+      if (courses == null || courses.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('当前学期没有课程，无需导出')));
+        }
+        return;
+      }
       final result = IcsExporter.build(
         semester: semester,
         courses: courses,
-        slots: ref.read(timeSlotsProvider).value ?? const [],
-        overrides: ref.read(courseOverridesProvider).value ?? const [],
+        slots: ref.read(timeSlotsProvider).valueOrNull ?? const [],
+        overrides: ref.read(courseOverridesProvider).valueOrNull ?? const [],
         now: DateTime.now(),
       );
       // 学期名进入文件名，过滤文件系统非法字符（Windows 同步盘也可能存这份文件）
@@ -980,15 +1080,17 @@ class DataSettingsPage extends ConsumerWidget {
       if (result.skippedCount > 0) {
         msg += '\n（另有 ${result.skippedCount} 次因节次时间缺失被跳过）';
       }
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(msg)));
       }
     } catch (e) {
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('ICS 导出失败：$e')));
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 }
@@ -1029,8 +1131,28 @@ class _LocalOnlyInfoBanner extends StatelessWidget {
 }
 
 /// 桌面小组件子页：说明文字搬进来，首页只留一行入口
-class WidgetSettingsPage extends StatelessWidget {
+class WidgetSettingsPage extends StatefulWidget {
   const WidgetSettingsPage({super.key});
+
+  @override
+  State<WidgetSettingsPage> createState() => _WidgetSettingsPageState();
+}
+
+class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
+  late Future<({int ts, int ids, String? error})> _statusFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _statusFuture = WidgetService.instance.debugStatus();
+  }
+
+  void _reloadStatus() {
+    if (!mounted) return;
+    setState(() {
+      _statusFuture = WidgetService.instance.debugStatus();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1069,7 +1191,8 @@ class WidgetSettingsPage extends StatelessWidget {
             onTap: () async {
               AppHaptics.tap();
               await WidgetService.instance.refreshWidgets();
-              if (!context.mounted) return;
+              if (!mounted) return;
+              _reloadStatus();
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(content: Text('已推送。若桌面仍不显示，请删除小部件后重新添加。')),
               );
@@ -1084,7 +1207,7 @@ class WidgetSettingsPage extends StatelessWidget {
           ),
           // 部件自检状态（1.2.7）：Provider 回写的上次更新记录
           FutureBuilder<({int ts, int ids, String? error})>(
-            future: WidgetService.instance.debugStatus(),
+            future: _statusFuture,
             builder: (ctx, snap) {
               final d = snap.data;
               if (d == null || d.ts == 0) {
@@ -1422,7 +1545,9 @@ class _AppearanceGroup extends ConsumerWidget {
                 ],
                 selected: {ui.shellTransitionStyle},
                 showSelectedIcon: false,
+                style: const ButtonStyle(enableFeedback: false),
                 onSelectionChanged: (selection) {
+                  AppHaptics.select();
                   apply(ui.copyWith(
                     shellTransitionStyle: selection.first,
                   ));
@@ -1485,50 +1610,59 @@ class _ThemeModeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: kSettingsSingleRowHeight,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: kSettingsSingleRowHeight),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(
-          children: [
-            const Expanded(
-              child: Text(
+        child: SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              const Text(
                 '深浅模式',
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w500,
                 ),
               ),
-            ),
-            SegmentedButton<ThemeMode>(
-              segments: const [
-                ButtonSegment<ThemeMode>(
-                  value: ThemeMode.system,
-                  label: Text('跟随系统'),
+              SegmentedButton<ThemeMode>(
+                segments: const [
+                  ButtonSegment<ThemeMode>(
+                    value: ThemeMode.system,
+                    label: Text('跟随系统'),
+                  ),
+                  ButtonSegment<ThemeMode>(
+                    value: ThemeMode.light,
+                    label: Text('浅色'),
+                  ),
+                  ButtonSegment<ThemeMode>(
+                    value: ThemeMode.dark,
+                    label: Text('深色'),
+                  ),
+                ],
+                selected: {themeMode},
+                showSelectedIcon: false,
+                style: const ButtonStyle(
+                  enableFeedback: false,
+                  // WB_SPEC_256 复审优化：SegmentedButton 是按钮控件，按 §5/§10.6
+                  // 不得用 compact + shrinkWrap（原两行会把段高压缩到 48dp 命中区以下）；
+                  // 去掉后走默认 40dp 视觉高 + padded 48dp 命中区。
+                  padding: WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                  textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12)),
                 ),
-                ButtonSegment<ThemeMode>(
-                  value: ThemeMode.light,
-                  label: Text('浅色'),
-                ),
-                ButtonSegment<ThemeMode>(
-                  value: ThemeMode.dark,
-                  label: Text('深色'),
-                ),
-              ],
-              selected: {themeMode},
-              showSelectedIcon: false,
-              style: const ButtonStyle(
-                // WB_SPEC_256 复审优化：SegmentedButton 是按钮控件，按 §5/§10.6
-                // 不得用 compact + shrinkWrap（原两行会把段高压缩到 48dp 命中区以下）；
-                // 去掉后走默认 40dp 视觉高 + padded 48dp 命中区。
-                padding: WidgetStatePropertyAll(
-                  EdgeInsets.symmetric(horizontal: 6),
-                ),
-                textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12)),
+                onSelectionChanged: (s) {
+                  AppHaptics.select();
+                  onChanged(s.first);
+                },
               ),
-              onSelectionChanged: (s) => onChanged(s.first),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1757,6 +1891,8 @@ class _HsvPickerDialogState extends State<_HsvPickerDialog> {
   @override
   Widget build(BuildContext context) {
     final color = _hsv.toColor();
+    final previewTextColor =
+        color.computeLuminance() > 0.5 ? Colors.black87 : Colors.white;
     return AppDialog(
       title: '自定义主题色',
       content: Column(
@@ -1772,8 +1908,8 @@ class _HsvPickerDialogState extends State<_HsvPickerDialog> {
             alignment: Alignment.center,
             child: Text(
               '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
-              style: const TextStyle(
-                color: Colors.white,
+              style: TextStyle(
+                color: previewTextColor,
                 fontWeight: FontWeight.bold,
               ),
             ),
@@ -2140,6 +2276,12 @@ class Preview extends StatelessWidget {
         showClassroom: ui.showClassroom,
         showTeacher: ui.showTeacher,
         showNote: ui.showNote,
+        // F50② / 合并 (b)：补传 WB_SPEC_253 卡片格式化与格子内时间参数
+        hideNameMarks: ui.hideNameMarks,
+        hideCampus: ui.hideCampus,
+        showCellTime: ui.showCellTime,
+        showLocationAt: ui.showLocationAt,
+        timeSlots: slots,
       ),
     );
   }

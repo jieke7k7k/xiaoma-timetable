@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../utils/term_start_date_helper.dart';
 import 'app_dialog.dart';
 
 /// 开学日期确认弹窗（1.2.1）
@@ -45,15 +46,18 @@ class _StartConfirmDialogState extends State<_StartConfirmDialog> {
 
   static const _weekdayNames = ['一', '二', '三', '四', '五', '六', '日'];
 
+  static final _minDate = DateTime(2020, 1, 1);
+  static final _maxDate = DateTime(2035, 12, 31);
+
   String _fmt(DateTime d) => '${d.year}年${d.month}月${d.day}日';
   String _fmtShort(DateTime d) => '${d.month}月${d.day}日';
 
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: _date,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2035),
+      initialDate: TermStartDateHelper.clampDate(_date, _minDate, _maxDate),
+      firstDate: _minDate,
+      lastDate: _maxDate,
       helpText: '选择开学日期（自动对齐到周一）',
     );
     if (picked == null) return;

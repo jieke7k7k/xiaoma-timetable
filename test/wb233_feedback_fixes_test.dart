@@ -395,12 +395,17 @@ void main() {
       );
       expect(find.byIcon(Icons.stop_outlined), findsNothing);
 
-      // 时间块尺寸与样式（68×30、圆角 8）
+      // 时间块尺寸与样式：F20（265）外层点按热区至少 68×48，内层视觉块仍 68×30、圆角 8
+      //（单节行高 56，行约束会把热区顶到 56，故只断言下限）
       final chip = find.byKey(const ValueKey('slot_time_1_start'));
       expect(chip, findsOneWidget);
       final chipRect = tester.getRect(chip);
-      expect(chipRect.width, 68);
-      expect(chipRect.height, 30);
+      expect(chipRect.width, greaterThanOrEqualTo(68));
+      expect(chipRect.height, greaterThanOrEqualTo(48));
+      final innerBoxFinder =
+          find.descendant(of: chip, matching: find.byType(Container)).first;
+      expect(tester.getSize(innerBoxFinder).height, 30);
+      expect(tester.getSize(innerBoxFinder).width, greaterThanOrEqualTo(68));
       final box = tester.widget<Container>(
         find.descendant(of: chip, matching: find.byType(Container)).first,
       );

@@ -90,6 +90,7 @@ WidgetPayload buildWidgetPayload({
   List<CourseOverride> overrides = const [],
   UiSettings ui = const UiSettings(),
   Map<String, List<Note>> notesByDate = const {},
+  int? maxRows = 4,
 }) {
   if (semester == null) {
     return WidgetPayload(
@@ -149,11 +150,15 @@ WidgetPayload buildWidgetPayload({
   }
 
   final all = sessions.map(toRow).toList();
+  final rows = maxRows == null ? all : all.take(maxRows).toList();
+  final footer = (maxRows != null && all.length > maxRows)
+      ? '还有 ${all.length - maxRows} 节课'
+      : '';
   return WidgetPayload(
     headerLeft: semester.name,
     headerRight: headerRight,
-    rows: all.take(4).toList(),
-    footer: all.length > 4 ? '还有 ${all.length - 4} 节课' : '',
+    rows: rows,
+    footer: footer,
     emptyText: '暂无课程',
     // 备注跟着「实际展示的那天」走：今天还有课就用今天的，今天没课顺延到明天时
     // 也跟着换成明天的——与顶栏日期口径一致，不会今天显示昨天的备忘
@@ -186,6 +191,9 @@ String widgetDayKey(DateTime d) =>
 ///
 /// 键 = [widgetDayKey]（本地日期），值 = 该日 payload 的 JSON 结构
 /// （与 [buildWidgetPayload]().toJson() 完全相同，字段不变）。
+/// - B23：逐日表传 `maxRows: null` 保留该日全量课程，交给原生侧按当前
+///   `LocalTime.now()` 过滤已结束课程后再截前 4 行并计算 footer，避免下午
+///   上午课已结束却因提前截断而看不到第 5 节及之后的课；
 /// - 今天：用真实 [now] 构建 → 与现有 widget_payload 逐字一致；
 /// - 未来某日：用该日 00:00 作 now → 当天课程全部「未结束」，完整入选。
 Map<String, Map<String, dynamic>> buildWidgetPayloadDays({
@@ -211,6 +219,7 @@ Map<String, Map<String, dynamic>> buildWidgetPayloadDays({
       overrides: overrides,
       ui: ui,
       notesByDate: notesByDate,
+      maxRows: null,
     ).toJson();
     // 逐日条目按「条目日期」取用：课程行可以顺延（今天没课预告明天），但备注
     // 必须属于条目日期本身——周一那份若带上周二的备注，周一当天就会看到

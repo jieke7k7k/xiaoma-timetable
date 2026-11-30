@@ -7,9 +7,10 @@
 class WeekCalc {
   WeekCalc._();
 
-  /// 把任意日期对齐到所在周的周一
+  /// 把任意日期对齐到所在周的周一（UTC 时间先转本地日历日，避免跨日午夜偏移）
   static DateTime alignToMonday(DateTime date) {
-    final d = DateTime(date.year, date.month, date.day);
+    final local = date.toLocal();
+    final d = DateTime(local.year, local.month, local.day);
     return DateTime(d.year, d.month, d.day - (d.weekday - DateTime.monday));
   }
 
@@ -67,10 +68,13 @@ class WeekCalc {
     );
   }
 
-  /// 返回第 [week] 周周一到周日的日期列表
+  /// 返回第 [week] 周周一到周日的日期列表。
+  /// [week] 必须 >= 1（第 1 周起计数；Debug 下断言拦截，Release 下兜底按第 1 周处理）。
   static List<DateTime> weekDatesOf(DateTime semesterStart, int week) {
+    assert(week >= 1, 'week 必须 >= 1，收到 $week');
+    final safeWeek = week < 1 ? 1 : week;
     final startMonday = alignToMonday(semesterStart);
-    final offsetDays = (week - 1) * 7;
+    final offsetDays = (safeWeek - 1) * 7;
     return List.generate(
       7,
       (i) => DateTime(

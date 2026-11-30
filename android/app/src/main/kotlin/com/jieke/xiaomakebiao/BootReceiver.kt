@@ -29,11 +29,16 @@ class BootReceiver : BroadcastReceiver() {
             action == "com.htc.intent.action.QUICKBOOT_POWERON"
         ) {
             Log.i(TAG, "设备已开机，课程提醒将由插件内置接收器恢复 / 下次启动时重排")
-            // 今日课程常驻通知：重启后闹钟被系统清空，这里把链重新接上
-            try {
-                OngoingCourseReceiver.scheduleNext(context)
-            } catch (t: Throwable) {
-                Log.w(TAG, "开机恢复今日课程常驻通知链失败", t)
+            // B22：开机阶段 IO 繁忙，用 goAsync() 派发到后台单线程池恢复常驻通知链，避免主线程 ANR
+            val pendingResult = goAsync()
+            val appContext = context.applicationContext
+            OngoingCourseReceiver.dispatchAsync(pendingResult) {
+                // 今日课程常驻通知：重启后闹钟被系统清空，这里把链重新接上
+                try {
+                    OngoingCourseReceiver.scheduleNext(appContext)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "开机恢复今日课程常驻通知链失败", t)
+                }
             }
         }
     }

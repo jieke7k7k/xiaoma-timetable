@@ -56,20 +56,49 @@ final currentSemesterProvider =
 ///
 /// 课程增删改、单次调课、切换学期、编辑当前学期都走这一份——散落各写一遍
 /// 迟早会漏挂某一项。各服务内部都已捕获异常，fire-and-forget 不阻塞 UI。
-void _notifyDataChanged() => unawaited(_refreshAfterDataChange());
+bool _refreshingDataChange = false;
+bool _needsRefreshAgain = false;
+Future<void>? _refreshDataChangeFuture;
 
-/// 顺序有讲究（WB_SPEC_229 第 6.3 节，228 的 C5 教训）：
+/// 数据变更后的统一联动（提醒重排 → 今日课程常驻通知 + 排链 → 桌面小组件）。
+///
+/// 课程增删改、单次调课、切换学期、编辑当前学期、导入课表（F43 / F45①）
+/// 全部走这一份统一串行入口——散落各写一遍迟早会漏挂或交错。
+void notifyDataChanged() => unawaited(_refreshAfterDataChange());
+
+void _notifyDataChanged() => notifyDataChanged();
+
+/// 顺序有讲究（WB_SPEC_229 第 6.3 节，228 的 C5 教训；B29 单飞合并队列）：
 /// `rescheduleAll()` 第一步是 `_plugin.cancelAll()`，会把课程常驻通知（id 1001）
-/// 一起清掉。三项若并行 fire-and-forget，谁后到谁说了算，常驻通知会被误清而没人
-/// 重建。所以必须等 rescheduleAll 排完，再 refresh（重建通知 + 重排闹钟链）。
-/// 小组件与通知互不相关，仍可与整串并行。
-Future<void> _refreshAfterDataChange() async {
-  unawaited(WidgetService.instance.refreshWidgets());
+/// 一起清掉。不仅单次调用内必须先 rescheduleAll 再 refresh，跨调用也不能并发交错——
+/// 运行中收到新请求仅置 [_needsRefreshAgain]，本轮结束后按最新数据补跑一轮。
+/// 小组件与通知互不相关，仍可并行触发。
+Future<void> _refreshAfterDataChange() {
+  if (_refreshingDataChange) {
+    _needsRefreshAgain = true;
+    return _refreshDataChangeFuture ?? Future.value();
+  }
+  _refreshingDataChange = true;
+  final future = _drainRefreshAfterDataChange();
+  _refreshDataChangeFuture = future;
+  return future;
+}
+
+Future<void> _drainRefreshAfterDataChange() async {
   try {
-    await NotificationService.instance.rescheduleAll();
-    await OngoingNoticeService.instance.refresh();
-  } catch (e) {
-    debugPrint('数据变更联动刷新失败：$e');
+    do {
+      _needsRefreshAgain = false;
+      unawaited(WidgetService.instance.refreshWidgets());
+      try {
+        await NotificationService.instance.rescheduleAll();
+        await OngoingNoticeService.instance.refresh();
+      } catch (e) {
+        debugPrint('数据变更联动刷新失败：$e');
+      }
+    } while (_needsRefreshAgain);
+  } finally {
+    _refreshingDataChange = false;
+    _refreshDataChangeFuture = null;
   }
 }
 
@@ -109,7 +138,9 @@ class SemestersNotifier extends AsyncNotifier<List<Semester>> {
   /// 非当前学期只改库 + 刷列表——它的字段不参与任何当前数据的计算。
   Future<void> updateSemester(Semester updated) async {
     await Dao.instance.updateSemester(updated);
-    final isCurrent = ref.read(currentSemesterProvider).value?.id == updated.id;
+    final isCurrent =
+        ref.read(currentSemesterProvider).valueOrNull?.id == updated.id ||
+            updated.isCurrent;
     if (isCurrent) {
       ref.read(currentSemesterProvider.notifier).setDirectly(updated);
     }
@@ -193,6 +224,33 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
     _notifyDataChanged();
   }
 
+  /// 批量更新/新增节次（F43）：单个事务内写完并一次性更新内存状态，
+  /// 避免导入校准时循环调 [updateSlot] 触发十余次并发通知重排。
+  Future<void> updateSlotsBatch(
+    List<TimeSlot> slots, {
+    bool notify = true,
+  }) async {
+    if (state.hasError || slots.isEmpty) return;
+
+    final list = state.value ?? await future;
+    await Dao.instance.runInTransaction((txn) async {
+      for (final slot in slots) {
+        await Dao.instance.updateTimeSlot(slot, txn: txn);
+      }
+    });
+    final bySection = <int, TimeSlot>{
+      for (final s in list) s.section: s,
+      for (final s in slots) s.section: s,
+    };
+    final nextList = bySection.values.toList()
+      ..sort((a, b) => a.section.compareTo(b.section));
+    state = AsyncData(nextList);
+    if (notify) {
+      // 作息变了 → 统一联动：重排提醒 + 重建常驻通知并排链 + 刷新小组件（见类注释）
+      _notifyDataChanged();
+    }
+  }
+
   /// 增加一节（末尾追加）：开始 = 上一节结束 + 10 分钟课间，时长沿用上一节；
   /// 一节都没有时从第 1 节 08:00-08:40 起步。总节数上限 20，起止不超过 23:59。
   Future<void> addSection() async {
@@ -228,6 +286,28 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
     _notifyDataChanged();
   }
 
+  /// 将午间/晚间分段点钳制回当前总节数范围内（B31 + B32 共用）。
+  /// 走 .future 确保加载完成后再钳制，且外层 try/catch 不因分段读取异常中断主流程。
+  Future<void> _clampSegmentsToSectionCount(int sectionCount) async {
+    if (sectionCount <= 0) return;
+    try {
+      final seg = await ref.read(segmentSettingsProvider.future);
+      final maxLunch = sectionCount - 2 < 1 ? 1 : sectionCount - 2;
+      if (seg.lunchAfterSection > maxLunch) {
+        await ref
+            .read(segmentSettingsProvider.notifier)
+            .setLunchAfterSection(maxLunch);
+      }
+      if (seg.dinnerAfterSection > sectionCount) {
+        await ref
+            .read(segmentSettingsProvider.notifier)
+            .setDinnerAfterSection(sectionCount);
+      }
+    } catch (_) {
+      // 分段设置加载失败时不阻断作息变更与后续通知联动
+    }
+  }
+
   /// 减少一节（删除最后一节），并把午间/晚间分段点钳回新范围。总节数下限 4。
   Future<void> removeLastSection() async {
     // L3（DeepSeek 264 复审）：数据加载失败时 state.value 为空，await future 会
@@ -240,20 +320,7 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
     await Dao.instance.deleteTimeSlot(list.last.section);
     final rest = list.sublist(0, list.length - 1);
     state = AsyncData(rest);
-    final seg = ref.read(segmentSettingsProvider).value;
-    if (seg != null) {
-      final n = rest.length;
-      if (seg.lunchAfterSection > n - 2) {
-        await ref
-            .read(segmentSettingsProvider.notifier)
-            .setLunchAfterSection(n - 2 < 1 ? 1 : n - 2);
-      }
-      if (seg.dinnerAfterSection > n) {
-        await ref
-            .read(segmentSettingsProvider.notifier)
-            .setDinnerAfterSection(n);
-      }
-    }
+    await _clampSegmentsToSectionCount(rest.length);
     // 作息变了 → 统一联动（见类注释）
     _notifyDataChanged();
   }
@@ -322,6 +389,8 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
       }
     });
     await reload();
+    final remainingCount = state.valueOrNull?.length ?? 0;
+    await _clampSegmentsToSectionCount(remainingCount);
     // 作息变了 → 统一联动（见类注释）
     _notifyDataChanged();
   }
@@ -339,7 +408,10 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
 int? _slotMin(String s) {
   final m = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(s);
   if (m == null) return null;
-  return int.parse(m.group(1)!) * 60 + int.parse(m.group(2)!);
+  final h = int.parse(m.group(1)!);
+  final min = int.parse(m.group(2)!);
+  if (h > 23 || min > 59) return null;
+  return h * 60 + min;
 }
 
 /// 当天分钟数 → "HH:mm"
@@ -590,23 +662,89 @@ final weekJumperOpenProvider = NotifierProvider<WeekJumperNotifier, bool>(
   WeekJumperNotifier.new,
 );
 
-/// 设置开关：是否显示非本周课程（置灰），默认隐藏
+/// 设置开关：是否显示非本周课程（置灰），默认隐藏；持久化到 app_settings（B37）
 class ShowOtherWeeksNotifier extends Notifier<bool> {
+  static const String _key = 'show_other_weeks';
+  int _gen = 0;
+  Future<void> _writeChain = Future<void>.value();
+
   @override
-  bool build() => false;
-  void toggle(bool value) => state = value;
+  bool build() {
+    final gen = _gen;
+    var disposed = false;
+    ref.onDispose(() => disposed = true);
+    unawaited(_hydrate(gen, () => disposed));
+    return false;
+  }
+
+  Future<void> _hydrate(int gen, bool Function() isDisposed) async {
+    try {
+      final saved = await Dao.instance.getSettingBool(_key, false);
+      if (isDisposed() || _gen != gen) return;
+      if (state != saved) state = saved;
+    } catch (e) {
+      debugPrint('读取非本周课程开关失败：$e');
+    }
+  }
+
+  Future<void> toggle(bool value) {
+    final gen = ++_gen;
+    state = value;
+    _writeChain = _writeChain.then((_) async {
+      if (_gen != gen) return;
+      try {
+        await Dao.instance.setSetting(_key, value ? '1' : '0');
+      } catch (e) {
+        debugPrint('保存非本周课程开关失败：$e');
+      }
+    });
+    return _writeChain;
+  }
 }
 
 final showOtherWeeksProvider = NotifierProvider<ShowOtherWeeksNotifier, bool>(
   ShowOtherWeeksNotifier.new,
 );
 
-/// 设置开关：周末无课时自动收起周六日（5 列宽屏显示），默认关闭：
+/// 设置开关：周末无课时自动收起周六日（5 列宽屏显示），默认关闭；持久化到 app_settings（B37）：
 /// 默认显示全部 7 天，周末没课也不收起；想收起再手动打开
 class AutoCollapseWeekendNotifier extends Notifier<bool> {
+  static const String _key = 'auto_collapse_weekend';
+  int _gen = 0;
+  Future<void> _writeChain = Future<void>.value();
+
   @override
-  bool build() => false;
-  void toggle(bool value) => state = value;
+  bool build() {
+    final gen = _gen;
+    var disposed = false;
+    ref.onDispose(() => disposed = true);
+    unawaited(_hydrate(gen, () => disposed));
+    return false;
+  }
+
+  Future<void> _hydrate(int gen, bool Function() isDisposed) async {
+    try {
+      final saved = await Dao.instance.getSettingBool(_key, false);
+      if (isDisposed() || _gen != gen) return;
+      if (state != saved) state = saved;
+    } catch (e) {
+      debugPrint('读取周末自动收起开关失败：$e');
+    }
+  }
+
+  Future<void> toggle(bool value) {
+    final gen = ++_gen;
+    state = value;
+    _writeChain = _writeChain.then((_) async {
+      if (_gen != gen) return;
+      try {
+        await Dao.instance.setSetting(_key, value ? '1' : '0');
+      } catch (e) {
+        debugPrint('保存周末自动收起开关失败：$e');
+      }
+    });
+    return _writeChain;
+  }
 }
 
 final autoCollapseWeekendProvider =
@@ -677,6 +815,10 @@ final reminderSettingsProvider =
 
 /// 今日课程常驻通知栏开关（阶段四·第 3 项）：读自 app_settings 表，默认开启
 class OngoingNoticeSettingsNotifier extends AsyncNotifier<bool> {
+  bool _updating = false;
+  bool? _pendingValue;
+  Future<void>? _updateFuture;
+
   @override
   Future<bool> build() async {
     return Dao.instance.getSettingBool('ongoing_enabled', true);
@@ -686,13 +828,38 @@ class OngoingNoticeSettingsNotifier extends AsyncNotifier<bool> {
   ///
   /// 2.2.0（WB_SPEC_229）起不再有前台 Service：refresh() 内部既重建通知也排链，
   /// stop() 内部既取消通知也取消链闹钟，开关语义对用户一字未改。
-  Future<void> setEnabled(bool value) async {
-    await Dao.instance.setSetting('ongoing_enabled', value ? '1' : '0');
-    state = AsyncData(value);
-    if (value) {
-      unawaited(OngoingNoticeService.instance.refresh());
-    } else {
-      unawaited(OngoingNoticeService.instance.stop());
+  /// B36：补充 hasError 守卫，并用单飞合并串行队列按序落库与 await refresh()/stop()，
+  /// 不再 unawaited 裸调导致快速连点状态倒挂。
+  Future<void> setEnabled(bool value) {
+    if (state.hasError) return Future.value();
+    if (_updating) {
+      _pendingValue = value;
+      return _updateFuture ?? Future.value();
+    }
+    _updating = true;
+    final future = _drainSetEnabled(value);
+    _updateFuture = future;
+    return future;
+  }
+
+  Future<void> _drainSetEnabled(bool initial) async {
+    bool? next = initial;
+    try {
+      while (next != null) {
+        final target = next;
+        _pendingValue = null;
+        await Dao.instance.setSetting('ongoing_enabled', target ? '1' : '0');
+        state = AsyncData(target);
+        if (target) {
+          await OngoingNoticeService.instance.refresh();
+        } else {
+          await OngoingNoticeService.instance.stop();
+        }
+        next = _pendingValue;
+      }
+    } finally {
+      _updating = false;
+      _updateFuture = null;
     }
   }
 }
@@ -773,8 +940,11 @@ class SegmentSettings {
 class SegmentSettingsNotifier extends AsyncNotifier<SegmentSettings> {
   @override
   Future<SegmentSettings> build() async {
-    final lunch = await Dao.instance.getSettingInt('lunch_after_section', 5);
-    final dinner = await Dao.instance.getSettingInt('dinner_after_section', 9);
+    final rawLunch = await Dao.instance.getSettingInt('lunch_after_section', 5);
+    final rawDinner =
+        await Dao.instance.getSettingInt('dinner_after_section', 9);
+    final lunch = rawLunch < 1 ? 1 : rawLunch;
+    final dinner = rawDinner <= lunch ? lunch + 1 : rawDinner;
     return SegmentSettings(
       lunchAfterSection: lunch,
       dinnerAfterSection: dinner,
@@ -827,16 +997,25 @@ final segmentSettingsProvider =
 class BandSettingsNotifier extends AsyncNotifier<BandSettings> {
   @override
   Future<BandSettings> build() async {
+    final rawLunchStart =
+        await Dao.instance.getSetting('band_lunch_start') ?? '12:00';
+    final rawLunchEnd =
+        await Dao.instance.getSetting('band_lunch_end') ?? '14:00';
+    final rawDinnerStart =
+        await Dao.instance.getSetting('band_dinner_start') ?? '17:10';
+    final rawDinnerEnd =
+        await Dao.instance.getSetting('band_dinner_end') ?? '18:00';
+    final lunchOk = bandRangeValid(rawLunchStart, rawLunchEnd);
+    final dinnerOk = bandRangeValid(rawDinnerStart, rawDinnerEnd);
     return BandSettings(
       lunchVisible:
           await Dao.instance.getSettingBool('band_lunch_visible', true),
       dinnerVisible:
           await Dao.instance.getSettingBool('band_dinner_visible', true),
-      lunchStart: await Dao.instance.getSetting('band_lunch_start') ?? '12:00',
-      lunchEnd: await Dao.instance.getSetting('band_lunch_end') ?? '14:00',
-      dinnerStart:
-          await Dao.instance.getSetting('band_dinner_start') ?? '17:10',
-      dinnerEnd: await Dao.instance.getSetting('band_dinner_end') ?? '18:00',
+      lunchStart: lunchOk ? rawLunchStart : '12:00',
+      lunchEnd: lunchOk ? rawLunchEnd : '14:00',
+      dinnerStart: dinnerOk ? rawDinnerStart : '17:10',
+      dinnerEnd: dinnerOk ? rawDinnerEnd : '18:00',
     );
   }
 

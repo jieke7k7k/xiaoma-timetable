@@ -48,6 +48,9 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   /// 用户在本页选定的目标学期；为空时用当前激活学期
   Semester? _target;
 
+  /// F8：导入流程防重入锁，防止 OCR/PDF 解析或弹窗期间连点并发触发
+  bool _importing = false;
+
   @override
   Widget build(BuildContext context) {
     final current = ref.watch(currentSemesterProvider).value;
@@ -70,29 +73,36 @@ class _ImportPageState extends ConsumerState<ImportPage> {
             color: const Color(0xFFB8BFC7),
             title: '从教务官网导入',
             subtitle: '内置浏览器登录教务系统，打开课表页后抓取',
-            onTap: () => _guardedImport(target, (t) => _importWeb(context, t)),
+            onTap: _importing
+                ? null
+                : () => _guardedImport(target, (t) => _importWeb(context, t)),
           ),
           _ImportTile(
             icon: Icons.photo_camera_outlined,
             color: const Color(0xFFAFC3BB),
             title: '拍照 / 相册识别课表',
             subtitle: '本地 OCR 识别课表截图（中文），可手动核对修正',
-            onTap: () =>
-                _guardedImport(target, (t) => _importImage(context, t)),
+            onTap: _importing
+                ? null
+                : () => _guardedImport(target, (t) => _importImage(context, t)),
           ),
           _ImportTile(
             icon: Icons.calendar_month_outlined,
             color: const Color(0xFF8FA3B0),
             title: '导入 ICS 日历文件',
             subtitle: '导入教务系统导出的 .ics 文件，自动匹配星期、节次与周次',
-            onTap: () => _guardedImport(target, (t) => _importIcs(context, t)),
+            onTap: _importing
+                ? null
+                : () => _guardedImport(target, (t) => _importIcs(context, t)),
           ),
           _ImportTile(
             icon: Icons.picture_as_pdf_outlined,
             color: const Color(0xFFC4B8A8),
             title: '导入 PDF 课表文件',
             subtitle: '提取 PDF 文本后按相同流程解析',
-            onTap: () => _guardedImport(target, (t) => _importPdf(context, t)),
+            onTap: _importing
+                ? null
+                : () => _guardedImport(target, (t) => _importPdf(context, t)),
           ),
         ],
       ),
@@ -226,37 +236,89 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   }
 
   /// 导入前确认目标学期的开学日期（1.2.1）：未确认先弹窗，
-  /// 弹窗里改了日期就直更数据库并同步本地目标；确认过直接放行
+  /// 弹窗里改了日期就直更数据库并同步本地目标；确认过直接放行。
+  /// F8：在 action 执行前统一加 _importing 锁，覆盖 _startConfirmedForId 已确认场景。
   Future<void> _guardedImport(
     Semester? target,
     Future<void> Function(Semester?) action,
   ) async {
-    if (target == null) {
-      await action(null);
-      return;
-    }
-    if (_startConfirmedForId != target.id) {
-      final res = await showSemesterStartConfirmDialog(
-        context,
-        semesterName: target.name,
-        initialStart: target.startDateParsed,
-        totalWeeks: target.totalWeeks,
-      );
-      if (res == null || !mounted) return;
-      final iso = DateFormat('yyyy-MM-dd').format(res);
-      if (iso != target.startDate) {
-        final updated = target.copyWith(startDate: iso);
-        // 学期更新统一走 SemestersNotifier.updateSemester（C15 收口）：
-        // 落库 + 刷列表 + 当前学期同步内存 + 钳制浏览周 + 通知/小组件联动
-        await ref.read(semestersProvider.notifier).updateSemester(updated);
-        if (!mounted) return;
-        setState(() => _target = updated);
-        target = updated;
+    if (_importing) return;
+    setState(() => _importing = true);
+    try {
+      if (target == null) {
+        await action(null);
+        return;
       }
-      _startConfirmedForId = target.id;
+      if (_startConfirmedForId != target.id) {
+        final res = await showSemesterStartConfirmDialog(
+          context,
+          semesterName: target.name,
+          initialStart: target.startDateParsed,
+          totalWeeks: target.totalWeeks,
+        );
+        if (res == null || !mounted) return;
+        final iso = DateFormat('yyyy-MM-dd').format(res);
+        if (iso != target.startDate) {
+          final updated = target.copyWith(startDate: iso);
+          // 学期更新统一走 SemestersNotifier.updateSemester（C15 收口）：
+          // 落库 + 刷列表 + 当前学期同步内存 + 钳制浏览周 + 通知/小组件联动
+          await ref.read(semestersProvider.notifier).updateSemester(updated);
+          if (!mounted) return;
+          setState(() => _target = updated);
+          target = updated;
+        }
+        _startConfirmedForId = target.id;
+      }
+      // 注意：动作必须用（可能已改开学日期的）最新 target，不能用点击时捕获的旧对象
+      await action(target);
+    } finally {
+      if (mounted) setState(() => _importing = false);
     }
-    // 注意：动作必须用（可能已改开学日期的）最新 target，不能用点击时捕获的旧对象
-    await action(target);
+  }
+
+  /// F8：在 OCR 识别 / PDF 提取期间展示不可取消的加载提示框，结束后仅关闭自身路由。
+  Future<T> _runWithLoading<T>(
+    String message,
+    Future<T> Function() task,
+  ) async {
+    var dialogOpen = true;
+    var shouldClose = false;
+    BuildContext? dialogCtx;
+    final dialogFuture = showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        dialogCtx = ctx;
+        if (shouldClose) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (dialogOpen && ctx.mounted) Navigator.of(ctx).pop();
+          });
+        }
+        return PopScope(
+          canPop: false,
+          child: AppDialog(
+            title: '正在解析',
+            content: Row(
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(width: 20),
+                Expanded(child: Text(message)),
+              ],
+            ),
+          ),
+        );
+      },
+    ).whenComplete(() => dialogOpen = false);
+
+    try {
+      return await task();
+    } finally {
+      shouldClose = true;
+      if (dialogOpen && dialogCtx != null && dialogCtx!.mounted) {
+        Navigator.of(dialogCtx!).pop();
+      }
+      await dialogFuture;
+    }
   }
 
   Future<void> _importIcs(BuildContext context, Semester? target) async {
@@ -278,7 +340,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         slots: slots,
       );
       if (!context.mounted) return;
-      _openReview(
+      await _openReview(
         context,
         parsed.courses,
         parsed.errors,
@@ -329,8 +391,11 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     if (source == null) return;
     try {
       final picked = await ImagePicker().pickImage(source: source);
-      if (picked == null) return;
-      final ocrResult = await OcrService.recognizeAndParse(picked.path);
+      if (picked == null || !mounted) return;
+      final ocrResult = await _runWithLoading(
+        '正在识别课表图片，请稍候…',
+        () => OcrService.recognizeAndParse(picked.path),
+      );
       if (!context.mounted) return;
       if (ocrResult.courses.isEmpty) {
         _showError(
@@ -340,7 +405,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         );
         return;
       }
-      _openReview(
+      await _openReview(
         context,
         ocrResult.courses,
         const [],
@@ -363,10 +428,13 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         type: FileType.custom,
         allowedExtensions: ['pdf'],
       );
-      if (files.isEmpty || files.first.path == null) return;
-      final courses = await PdfImport.extractAndParse(files.first.path!);
+      if (files.isEmpty || files.first.path == null || !mounted) return;
+      final pdfResult = await _runWithLoading(
+        '正在提取 PDF 课表，请稍候…',
+        () => PdfImport.extractAndParseWithSlots(files.first.path!),
+      );
       if (!context.mounted) return;
-      if (courses.isEmpty) {
+      if (pdfResult.courses.isEmpty) {
         _showError(
           context,
           source: 'PDF 文件导入',
@@ -374,7 +442,13 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         );
         return;
       }
-      _openReview(context, courses, const [], target: target);
+      await _openReview(
+        context,
+        pdfResult.courses,
+        const [],
+        target: target,
+        ocrTimeSlots: pdfResult.timeSlots.isEmpty ? null : pdfResult.timeSlots,
+      );
     } catch (e) {
       if (!context.mounted) return;
       _showError(context, source: 'PDF 文件导入', message: '$e');
@@ -400,7 +474,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     // WB_SPEC_231 第 5.4 节：抓取成功不再静默跳走，核对页顶部常驻汇总横幅
     // 「已从当前页面识别出 N 门课程（共 M 个排课节次）」；其它导入来源不传
     final sections = WebScheduleParser.countWeeklySections(result.courses);
-    _openReview(
+    await _openReview(
       context,
       result.courses,
       result.errors,
@@ -414,7 +488,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     );
   }
 
-  void _openReview(
+  Future<void> _openReview(
     BuildContext context,
     List<Course> courses,
     List<String> errors, {
@@ -427,17 +501,16 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     List<TimeSlot>? ocrTimeSlots,
     DateTime? confirmedStartDate,
     int? detectedCurrentWeek,
-  }) {
-    // 先提示解析失败条目
+  }) async {
     if (errors.isNotEmpty && context.mounted) {
-      // WB_SPEC_230 第 4.2 节第 4 类：纯信息提示，走统一信息弹窗
-      showAppInfoDialog(
+      await showAppInfoDialog(
         context,
         title: '部分条目解析失败',
         message: errors.take(5).join('\n'),
       );
     }
-    Navigator.push(
+    if (!context.mounted) return;
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => ImportReviewPage(
@@ -514,7 +587,7 @@ class _ImportTile extends StatelessWidget {
   final Color color;
   final String title;
   final String subtitle;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -525,6 +598,7 @@ class _ImportTile extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.only(bottom: AppSpacing.m),
       child: ListTile(
+        enabled: onTap != null,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.l,
           vertical: AppSpacing.s,
@@ -543,10 +617,12 @@ class _ImportTile extends StatelessWidget {
         trailing: const Icon(Icons.chevron_right),
         // WB_SPEC_235 跟进 §1-1：四个导入入口（ICS / 拍照 OCR / PDF / 教务官网）
         // = 轻点档；`enableFeedback: false` 关掉 ListTile 自带反馈防双震
-        onTap: () {
-          AppHaptics.tap();
-          onTap();
-        },
+        onTap: onTap == null
+            ? null
+            : () {
+                AppHaptics.tap();
+                onTap!();
+              },
         enableFeedback: false,
       ),
     );

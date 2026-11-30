@@ -128,8 +128,8 @@ class ApkDownloadService {
     Duration idleTimeout = const Duration(seconds: 30),
   }) async {
     final uri = Uri.tryParse(url.trim());
-    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
-      throw const ApkDownloadException('下载地址无效');
+    if (uri == null || uri.scheme != 'https') {
+      throw const ApkDownloadException('下载地址无效（仅支持 HTTPS）');
     }
 
     HttpClient? client;
@@ -201,20 +201,12 @@ class ApkDownloadService {
 
       // 最多尝试两次：第一次 416（断点续传被拒）时删 .part 从头重下。
       for (var attempt = 0; ; attempt++) {
-        final request = await client.getUrl(uri);
-        // 显式开启重定向跟随（GitHub Release 直链会 302 到对象存储域名）
-        request.followRedirects = true;
-        request.maxRedirects = 8;
-
-        if (resumeFrom > 0) {
-          request.headers.set(
-            HttpHeaders.rangeHeader,
-            'bytes=$resumeFrom-',
-          );
-        }
-
-        final response = await request.close();
-
+        final response = await _openHttpsResponse(
+          client: client,
+          initialUri: uri,
+          resumeFrom: resumeFrom,
+          cancelToken: cancelToken,
+        );
         if (cancelToken?.isCancelled == true) {
           throw const ApkDownloadException('已取消下载', isCancelled: true);
         }
@@ -354,6 +346,53 @@ class ApkDownloadService {
       await subscription?.cancel();
       await sink?.close();
       client?.close(force: false);
+    }
+  }
+
+  /// 手动跟随 3xx 重定向（最多 8 跳），每跳强制校验 scheme == https，
+  /// 防止 GitHub Release 等重定向链路被降级为明文 http（B17）。
+  static Future<HttpClientResponse> _openHttpsResponse({
+    required HttpClient client,
+    required Uri initialUri,
+    required int resumeFrom,
+    ApkDownloadCancelToken? cancelToken,
+    int maxRedirects = 8,
+  }) async {
+    var currentUri = initialUri;
+    for (var redirects = 0; ; redirects++) {
+      final request = await client.getUrl(currentUri);
+      request.followRedirects = false;
+      if (resumeFrom > 0) {
+        request.headers.set(
+          HttpHeaders.rangeHeader,
+          'bytes=$resumeFrom-',
+        );
+      }
+      final response = await request.close();
+      if (cancelToken?.isCancelled == true) {
+        await response.drain<void>();
+        throw const ApkDownloadException('已取消下载', isCancelled: true);
+      }
+      final isRedirect = response.statusCode == HttpStatus.movedPermanently ||
+          response.statusCode == HttpStatus.found ||
+          response.statusCode == HttpStatus.seeOther ||
+          response.statusCode == HttpStatus.temporaryRedirect ||
+          response.statusCode == HttpStatus.permanentRedirect;
+      if (!isRedirect) return response;
+
+      final location = response.headers.value(HttpHeaders.locationHeader);
+      await response.drain<void>();
+      if (location == null || location.trim().isEmpty) {
+        throw const ApkDownloadException('下载重定向地址无效');
+      }
+      if (redirects >= maxRedirects) {
+        throw const ApkDownloadException('下载重定向次数过多');
+      }
+      final nextUri = currentUri.resolve(location.trim());
+      if (nextUri.scheme != 'https') {
+        throw const ApkDownloadException('下载重定向地址不安全（仅支持 HTTPS）');
+      }
+      currentUri = nextUri;
     }
   }
 

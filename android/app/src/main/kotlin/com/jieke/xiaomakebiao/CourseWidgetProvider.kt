@@ -12,6 +12,8 @@ import android.widget.RemoteViews
 import es.antonborri.home_widget.HomeWidgetProvider
 import org.json.JSONObject
 import java.time.LocalDate
+import java.time.LocalTime
+import kotlin.math.ceil
 
 /**
  * 今日课程桌面小部件 Provider（Android only）
@@ -48,11 +50,12 @@ class CourseWidgetProvider : HomeWidgetProvider() {
         data: SharedPreferences,
     ) {
         val payload = resolvePayload(data)
+        val fontScale = context.resources.configuration.fontScale.coerceAtLeast(1.0f)
         var firstError: String? = null
         ids.forEach { id ->
             runCatching {
                 val views = RemoteViews(context.packageName, R.layout.course_widget)
-                render(views, payload, maxHeightDp(manager, id))
+                render(views, payload, maxHeightDp(manager, id), fontScale)
                 views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, id))
                 manager.updateAppWidget(id, views)
             }.onFailure {
@@ -140,7 +143,7 @@ class CourseWidgetProvider : HomeWidgetProvider() {
     private data class RowPlan(val visibleRows: Int, val showFooter: Boolean)
 
     /**
-     * 与 course_widget.xml 逐条对齐的尺寸度量（dp）。
+     * 与 course_widget.xml 逐条对齐的尺寸度量（dp），文本相关高度按系统 fontScale 缩放（F52①）。
      *
      * 改布局（根 padding / 顶栏字号 / 色条高度 / 行间距 / footer 字号）时必须同步这里，
      * 否则又会回到「最后一行被底边切一半」。数值取整并略偏保守（宁可少放一行也不切边）。
@@ -148,32 +151,28 @@ class CourseWidgetProvider : HomeWidgetProvider() {
     private object WidgetMetrics {
         /** 根布局 padding=14dp，上下各一份 */
         const val verticalPadding = 28
-
-        /** 顶栏：15sp 单行（CJK 行距 + 字体上下留白）≈ 22dp */
-        const val header = 22
-
-        /** 单行课程：色条固定 36dp，比「15sp 课名 + 12sp 副文」两行文字更高，取大者 */
-        const val rowHeight = 36
-
         /** 行间距：每个课程行 layout_marginTop=12dp（第一行也有） */
         const val rowMargin = 12
-
-        /** 一行课程实际占高（行高 + 行间距） */
-        val rowBlock = rowHeight + rowMargin
-
         /** footer 的 marginTop=8dp */
         const val footerGap = 8
-
-        /** footer 一行 11sp ≈ 16dp */
-        const val footerLine = 16
+        /** 顶栏：15sp 单行（CJK 行距 + 字体上下留白）≈ 22dp × fontScale */
+        fun header(fontScale: Float): Int = ceil(22.0 * fontScale).toInt()
+        /** 单行课程：色条固定 36dp，「15sp 课名 + 12sp 副文」两行约 38dp × fontScale，取大者 */
+        fun rowHeight(fontScale: Float): Int = maxOf(36, ceil(38.0 * fontScale).toInt())
+        /** 一行课程实际占高（行高 + 行间距） */
+        fun rowBlock(fontScale: Float): Int = rowHeight(fontScale) + rowMargin
+        /** footer / 备注一行 11sp ≈ 16dp × fontScale */
+        fun footerLine(fontScale: Float): Int = ceil(16.0 * fontScale).toInt()
     }
 
     /**
-     * 取「今天」该渲染的 payload（1.3.4 跨天自动切换）
+     * 取「今天」该渲染的 payload（1.3.4 跨天自动切换；B23 按当前时间过滤已结束行）
      *
      * 优先读逐日表 widget_payload_days：按设备本地今天日期（yyyy-MM-dd）取对应那份，
-     * 用户长假不开 App 时也能跟着日期走；取不到（无此键 / 日期不在范围内 / 解析失败）
-     * 一律回退 widget_payload（旧逻辑，行为不变）。
+     * 用户长假不开 App 时也能跟着日期走；若该份内容属于今天（而非 Dart 侧已顺延至明天），
+     * 按当前 [LocalTime.now] 过滤掉 `end <= now` 的已结束行，全部结束时顺延读取次日条目，
+     * 最后统一截断至 [MAX_ROWS] 并重算 footer。
+     * 取不到（无此键 / 日期不在范围内 / 解析失败）一律回退 widget_payload（旧逻辑，行为不变）。
      * 全程 runCatching：任何异常都不能让小部件变回黑框错误态。
      */
     private fun resolvePayload(data: SharedPreferences): Payload? {
@@ -181,13 +180,74 @@ class CourseWidgetProvider : HomeWidgetProvider() {
         if (!daysJson.isNullOrBlank()) {
             val fromDays = runCatching {
                 val o = JSONObject(daysJson)
-                val key = LocalDate.now().toString()
-                val dayObj = o.optJSONObject(key)
-                if (dayObj != null) parsePayload(dayObj) else null
+                val today = LocalDate.now()
+                val dayObj = o.optJSONObject(today.toString())
+                if (dayObj != null) {
+                    val todayPayload = parsePayload(dayObj, limitRows = false)
+                    resolveDayPayloadForNow(o, todayPayload, today, LocalTime.now())
+                } else {
+                    null
+                }
             }.getOrNull()
             if (fromDays != null) return fromDays
         }
         return runCatching { parsePayload(data.getString(KEY_PAYLOAD, null)) }.getOrNull()
+    }
+
+    /**
+     * B23：对从逐日表取出的今日 payload 执行「过滤已结束行 + 全部结束顺延明日 + 截前 4 行」。
+     * 仅当 headerRight 确属 [today] 时才按 [nowTime] 过滤，避免把 Dart 侧已顺延到明天的课误当成今天课过滤掉。
+     */
+    private fun resolveDayPayloadForNow(
+        daysRoot: JSONObject,
+        todayPayload: Payload,
+        today: LocalDate,
+        nowTime: LocalTime,
+    ): Payload {
+        if (!isPayloadForDate(todayPayload, today)) {
+            return capRows(todayPayload)
+        }
+        if (todayPayload.rows.isEmpty()) {
+            return todayPayload
+        }
+        val remaining = todayPayload.rows.filter { row ->
+            val endTime = parseLocalTime(row.end)
+            // 时间文本无法解析时保守保留，避免脏格式误删整行
+            endTime == null || endTime.isAfter(nowTime)
+        }
+        if (remaining.isNotEmpty()) {
+            return capRows(todayPayload.copy(rows = remaining))
+        }
+        // 今天全部课程已结束：顺延读取明天条目（与 Dart buildWidgetPayload 顺延口径一致）
+        val tomorrowObj = daysRoot.optJSONObject(today.plusDays(1).toString())
+        if (tomorrowObj != null) {
+            return capRows(parsePayload(tomorrowObj, limitRows = false))
+        }
+        return todayPayload.copy(rows = emptyList(), footer = "")
+    }
+
+    /** 判定 payload 顶栏日期是否属于指定日期（headerRight 固定以 "M.d " 开头） */
+    private fun isPayloadForDate(payload: Payload, date: LocalDate): Boolean =
+        payload.headerRight.startsWith("${date.monthValue}.${date.dayOfMonth} ")
+
+    /** 解析 "HH:mm"（兼容 "H:mm"）；格式非法或越界返回 null */
+    private fun parseLocalTime(hhmm: String): LocalTime? {
+        val parts = hhmm.trim().split(":")
+        if (parts.size != 2) return null
+        val h = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
+        return LocalTime.of(h, m)
+    }
+
+    /** 超过 [MAX_ROWS] 行时截断为前 4 行，并把溢出节数并入 footer（兼容旧版已带 footer 的 payload） */
+    private fun capRows(payload: Payload): Payload {
+        if (payload.rows.size <= MAX_ROWS) return payload
+        val extra = payload.rows.size - MAX_ROWS
+        return payload.copy(
+            rows = payload.rows.take(MAX_ROWS),
+            footer = mergeFooter(payload.footer, extra),
+        )
     }
 
     /** 解析整包 JSON 字符串；缺失/损坏时返回 null（render 用默认文案兜底） */
@@ -200,12 +260,16 @@ class CourseWidgetProvider : HomeWidgetProvider() {
         }
     }
 
-    /** 直接解析已构造的 JSONObject（避免逐日表场景二次序列化/解析） */
-    private fun parsePayload(o: JSONObject): Payload {
+    /**
+     * 直接解析已构造的 JSONObject（避免逐日表场景二次序列化/解析）。
+     * [limitRows] 为 false 时读取全部课程行，供 [resolveDayPayloadForNow] 过滤已结束行后再截断（B23）。
+     */
+    private fun parsePayload(o: JSONObject, limitRows: Boolean = true): Payload {
         val arr = o.optJSONArray("rows")
         val rows = mutableListOf<Row>()
         if (arr != null) {
-            for (i in 0 until minOf(arr.length(), MAX_ROWS)) {
+            val count = if (limitRows) minOf(arr.length(), MAX_ROWS) else arr.length()
+            for (i in 0 until count) {
                 val r = arr.optJSONObject(i) ?: continue
                 rows.add(
                     Row(
@@ -256,24 +320,26 @@ class CourseWidgetProvider : HomeWidgetProvider() {
      *
      * @param maxHeightDp 宿主给的最大可用高度（dp）。null/<=0（老系统取不到 options）
      *   时按老行为全显，不做任何裁剪。
+     * @param fontScale 系统字体缩放（下限 1.0），文本相关高度按此缩放（F52①）。
      */
-    private fun render(views: RemoteViews, payload: Payload?, maxHeightDp: Int?) {
+    private fun render(
+        views: RemoteViews,
+        payload: Payload?,
+        maxHeightDp: Int?,
+        fontScale: Float,
+    ) {
         views.setTextViewText(R.id.widget_header_left, payload?.headerLeft ?: DEFAULT_TITLE)
         views.setTextViewText(R.id.widget_header_right, payload?.headerRight ?: "")
-
         val rows = payload?.rows ?: emptyList()
         val footerText = payload?.footer ?: ""
         val notes = notesText(payload?.notes ?: emptyList())
         val noteLines = if (notes.isEmpty()) 0 else notes.count { it == '\n' } + 1
         val footerLines = (if (footerText.isEmpty()) 0 else 1) + noteLines
-
-        // 尺寸自适应（1.3.7）：只渲染能完整放下的整行，footer/备注先占位
-        //（备注优先保留，空间不够先砍课程行；极端缩小时才让位，见 planRows）
-        val plan = planRows(rows.size, footerLines, maxHeightDp)
+        // 尺寸自适应（1.3.7 / F52①）：只渲染能完整放下的整行，footer/备注先占位
+        // （备注优先保留，空间不够先砍课程行；极端矮小时才让位，见 planRows）
+        val plan = planRows(rows.size, footerLines, maxHeightDp, fontScale)
         val visible = minOf(plan.visibleRows, rows.size)
         val overflow = maxOf(0, rows.size - visible)
-
-        // 空状态文案：无行时显示
         if (rows.isEmpty()) {
             views.setTextViewText(R.id.widget_empty, payload?.emptyText ?: DEFAULT_EMPTY)
             views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
@@ -292,24 +358,32 @@ class CourseWidgetProvider : HomeWidgetProvider() {
             views.setTextViewText(START_IDS[i], row.start)
             views.setTextViewText(END_IDS[i], row.end)
             // 1.2.7：色条改位图填充——setInt 反射调用在个别厂商宿主上会让
-            // 整份 RemoteViews 应用失败（桌面报「载入窗口小部件时出现问题」），
+            // 整个 RemoteViews 应用失败（桌面报「载入窗口小部件时出现问题」），
             // 位图是一级动作，兼容性最稳
             views.setImageViewBitmap(BAR_IDS[i], barBitmap(row.color))
             views.setViewVisibility(rowId, View.VISIBLE)
         }
-        // 底部区域（复用现有 footer）：尾注 + 溢出提示 + 当日备注拼在一起。
-        // 不新增布局/不改结构——溢出文案接在已有尾注后面（同一行），
-        // 备注最多 2 行，接在后面各占一行。
-        val lines = mutableListOf<String>()
+        // F53：底部拆为独立尾注（右对齐单行）与当日备注（左对齐最多 2 行），
+        // 避免备注被右对齐破坏缩进，且避免长备注视觉折行打破高度预算。
         val footerWithOverflow = mergeFooter(footerText, overflow)
-        if (footerWithOverflow.isNotEmpty()) lines.add(footerWithOverflow)
-        if (notes.isNotEmpty()) lines.add(notes)
-        val bottom = lines.joinToString("\n")
-        if (plan.showFooter && bottom.isNotEmpty()) {
-            views.setTextViewText(R.id.widget_footer, bottom)
-            views.setViewVisibility(R.id.widget_footer, View.VISIBLE)
+        val hasFooter = footerWithOverflow.isNotEmpty()
+        val hasNotes = notes.isNotEmpty()
+        if (plan.showFooter && (hasFooter || hasNotes)) {
+            views.setViewVisibility(R.id.widget_footer_container, View.VISIBLE)
+            if (hasFooter) {
+                views.setTextViewText(R.id.widget_footer, footerWithOverflow)
+                views.setViewVisibility(R.id.widget_footer, View.VISIBLE)
+            } else {
+                views.setViewVisibility(R.id.widget_footer, View.GONE)
+            }
+            if (hasNotes) {
+                views.setTextViewText(R.id.widget_notes, notes)
+                views.setViewVisibility(R.id.widget_notes, View.VISIBLE)
+            } else {
+                views.setViewVisibility(R.id.widget_notes, View.GONE)
+            }
         } else {
-            views.setViewVisibility(R.id.widget_footer, View.GONE)
+            views.setViewVisibility(R.id.widget_footer_container, View.GONE)
         }
     }
 
@@ -345,22 +419,24 @@ class CourseWidgetProvider : HomeWidgetProvider() {
      * 一行都放不下时（约 110dp 的极限缩档）优先保 1 行课程、砍掉 footer，
      * 避免出现「只剩标题和还有 N 节课」的空壳。
      */
-    private fun planRows(rowCount: Int, footerLines: Int, maxHeightDp: Int?): RowPlan {
+    private fun planRows(
+        rowCount: Int,
+        footerLines: Int,
+        maxHeightDp: Int?,
+        fontScale: Float,
+    ): RowPlan {
         if (maxHeightDp == null || maxHeightDp <= 0) return RowPlan(rowCount, true)
         if (rowCount <= 0) return RowPlan(0, true)
-
-        val content = maxHeightDp - WidgetMetrics.verticalPadding - WidgetMetrics.header
+        val rowBlock = WidgetMetrics.rowBlock(fontScale)
+        val content = maxHeightDp - WidgetMetrics.verticalPadding - WidgetMetrics.header(fontScale)
         // 全部行 + 不需要 footer 时直接全显，别白扣一行
-        if (footerLines <= 0 && content >= rowCount * WidgetMetrics.rowBlock) {
+        if (footerLines <= 0 && content >= rowCount * rowBlock) {
             return RowPlan(rowCount, true)
         }
-
-        val footerBlock = WidgetMetrics.footerGap +
-            maxOf(footerLines, 1) * WidgetMetrics.footerLine
-        val fit = (content - footerBlock) / WidgetMetrics.rowBlock
+        val footerBlock = WidgetMetrics.footerGap + maxOf(footerLines, 1) * WidgetMetrics.footerLine(fontScale)
+        val fit = (content - footerBlock) / rowBlock
         if (fit >= 1) return RowPlan(minOf(fit, rowCount), true)
-
-        val oneRow = if (content >= WidgetMetrics.rowBlock) 1 else 0
+        val oneRow = if (content >= rowBlock) 1 else 0
         return RowPlan(minOf(oneRow, rowCount), showFooter = oneRow == 0)
     }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../database/dao.dart';
 import '../utils/next_class.dart';
@@ -46,6 +47,8 @@ class OngoingNoticeService {
   Future<void> refresh() async {
     debugRefreshCalls++;
     try {
+      // B3：确保 tz.local 已初始化为固定东八区（Asia/Shanghai）
+      await NotificationService.instance.initialize();
       final enabled =
           await Dao.instance.getSettingBool('ongoing_enabled', true);
       if (!enabled) {
@@ -62,7 +65,18 @@ class OngoingNoticeService {
       final slots = await Dao.instance.getTimeSlots();
       // 单次调课（阶段五）：停课的本次不展示，调课的按新时间/教室展示
       final overrides = await Dao.instance.getOverridesBySemester(semester.id!);
-      final now = DateTime.now();
+      // B3：统一按东八区（tz.local）墙上时间计算焦点与边界点，与原生
+      // OngoingCourseReceiver.SHANGHAI 及提醒排期保持一致
+      final tzNow = tz.TZDateTime.now(tz.local);
+      final now = DateTime(
+        tzNow.year,
+        tzNow.month,
+        tzNow.day,
+        tzNow.hour,
+        tzNow.minute,
+        tzNow.second,
+        tzNow.millisecond,
+      );
 
       // 通道 A：文案仍是同一套纯逻辑，换的只是下发方式（旧：MethodChannel update；
       // 新：flutter_local_notifications show，与备注常驻通知同一种做法）
@@ -107,11 +121,21 @@ class OngoingNoticeService {
     }
   }
 
-  /// 把下一个边界点交给原生排精确闹钟（毫秒时间戳，绝对时刻，与时区无关）
+  /// 把下一个边界点（东八区墙上时间）按 tz.local 转为绝对时间戳交给原生排精确闹钟（B3）
   Future<void> _scheduleNext(DateTime boundary) async {
     try {
+      final shanghaiBoundary = tz.TZDateTime(
+        tz.local,
+        boundary.year,
+        boundary.month,
+        boundary.day,
+        boundary.hour,
+        boundary.minute,
+        boundary.second,
+        boundary.millisecond,
+      );
       await _channel.invokeMethod('scheduleNext', {
-        'triggerAtMillis': boundary.millisecondsSinceEpoch,
+        'triggerAtMillis': shanghaiBoundary.millisecondsSinceEpoch,
       });
     } catch (e) {
       // 排链失败不影响已经刷新的通知，下次 App 打开会重排，不静默失败也不弹错

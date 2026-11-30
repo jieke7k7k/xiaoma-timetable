@@ -48,10 +48,14 @@ class _CourseOverridePageState extends ConsumerState<CourseOverridePage> {
   int _startSection = 1;
   int _endSection = 2;
   final _classroomController = TextEditingController();
+  bool _didInit = false;
 
   @override
-  void initState() {
-    super.initState();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 读路由参数需调用 ModalRoute.of(context)，不能在 initState 同步阶段触发
+    if (_didInit) return;
+    _didInit = true;
     _load();
   }
 
@@ -157,26 +161,28 @@ class _CourseOverridePageState extends ConsumerState<CourseOverridePage> {
   /// 冲突确认框：列出冲突明细，返回 true 表示用户选择「仍要保存」
   ///
   /// WB_SPEC_230 第 4.2 节第 4 类（展示/选择弹窗）：直接嵌 [AppDialog]，
-  /// content 保持 Column + mainAxisSize.min（防无界高度崩溃）。
+  /// content 外包 SingleChildScrollView（F6/(d3)：冲突多或大字号时防纵向溢出）。
   Future<bool> _confirmConflicts(List<String> conflicts) async {
     final result = await showDialog<bool>(
       context: context,
       builder: (d) => AppDialog(
         title: '检测到时间冲突',
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('调整后与以下课程时间重叠：'),
-            const SizedBox(height: 8),
-            for (final c in conflicts)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text('· $c'),
-              ),
-            const SizedBox(height: 8),
-            const Text('确定按此调整吗？'),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('调整后与以下课程时间重叠：'),
+              const SizedBox(height: 8),
+              for (final c in conflicts)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text('· $c'),
+                ),
+              const SizedBox(height: 8),
+              const Text('确定按此调整吗？'),
+            ],
+          ),
         ),
         actions: [
           // WB_SPEC_235 跟进 §1-13 / §4：冲突确认框两键走标准 action 构造
