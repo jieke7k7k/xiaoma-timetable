@@ -29,6 +29,8 @@ class WeekParser {
     // 统一中文符号，避免用户输入中文逗号/波浪号导致解析失败
     final normalized = text
         .replaceAll('，', ',')
+        // WB_SPEC_269：顿号也是周次列表分隔符（如「1-3周、5-7周」）。
+        .replaceAll('、', ',')
         .replaceAll('~', '-')
         .replaceAll('—', '-')
         .replaceAll('－', '-');
