@@ -8,6 +8,10 @@ import '../utils/ongoing_boundary.dart';
 import '../utils/ongoing_notice.dart';
 import 'notification_service.dart';
 
+/// B2 队列里的待办操作：只记最新一次，后到的覆盖先到的（与 B29/B15/B36
+/// 同一套单飞合并串行队列机制，全链统一，禁止代际计数器与队列并存）。
+enum _OngoingOp { refresh, stop }
+
 /// 今日课程常驻通知栏服务（阶段四·第 3 项，Android only）
 ///
 /// 2.2.0（WB_SPEC_229）起的架构：**一条通知、两个更新通道**，不再有前台 Service。
@@ -16,7 +20,7 @@ import 'notification_service.dart';
 /// - 通道 B（App 被杀 / 在后台）：精确闹钟唤醒原生 OngoingCourseReceiver，它自己读库、
 ///   自己算焦点、自己 notify 同一条通知，刷完立即预约下一个边界点。
 ///
-/// 两个通道用同一个渠道（ongoing_course_channel「今日课程」）+ 同一个通知 id（1001），
+/// 两个通道用同一个渠道（ongoing_course_channel_v2「今日课程」）+ 同一个通知 id（1001），
 /// 后到的覆盖先到的，用户始终只看到一条通知在翻页。
 ///
 /// 本类只做「读库 + 组装 + 派发」三件事；文案纯逻辑在 ongoing_notice.dart，
@@ -36,6 +40,44 @@ class OngoingNoticeService {
   @visibleForTesting
   static int debugRefreshCalls = 0;
 
+  /// B2（选项 b）：refresh()/stop() 互斥串行——运行中收到新请求只记最新
+  /// 的一次，本轮结束后再补跑一轮；后到的 stop 不会被在途的 refresh 盖掉，
+  /// 后到的 refresh 也不会被在途的 stop 盖掉，最终状态与最后一次请求一致。
+  /// 调用方 await 到的 Future 在本轮排空后完成；合并掉的请求共用同一 Future。
+  bool _opRunning = false;
+  _OngoingOp? _pendingOp;
+  Future<void>? _opFuture;
+
+  Future<void> refresh() => _enqueue(_OngoingOp.refresh);
+
+  Future<void> stop() => _enqueue(_OngoingOp.stop);
+
+  Future<void> _enqueue(_OngoingOp op) {
+    _pendingOp = op;
+    if (_opRunning) return _opFuture ?? Future.value();
+    _opRunning = true;
+    final future = _drainOps();
+    _opFuture = future;
+    return future;
+  }
+
+  Future<void> _drainOps() async {
+    try {
+      while (_pendingOp != null) {
+        final op = _pendingOp;
+        _pendingOp = null;
+        if (op == _OngoingOp.refresh) {
+          await _doRefresh();
+        } else {
+          await _doStop();
+        }
+      }
+    } finally {
+      _opRunning = false;
+      _opFuture = null;
+    }
+  }
+
   /// 重算并下发常驻通知，同时把闹钟链接上。
   ///
   /// 这就是「刷新常驻通知」的唯一入口：App 启动、改课、切学期、改开关、周视图
@@ -43,8 +85,10 @@ class OngoingNoticeService {
   /// 1. 重建通知（通道 A）；
   /// 2. 按下一个边界点重排闹钟（通道 B）——排链前先撤旧闹钟，改课后不留旧链。
   ///
-  /// 读 app_settings 键 ongoing_enabled（默认开启）：关闭即 [stop]（两个通道都停）。
-  Future<void> refresh() async {
+  /// 读 app_settings 键 ongoing_enabled（默认开启）：关闭即 [_doStop]（两个通道都停）。
+  /// 注意：本方法在队列里跑，提前返回必须直接调 [_doStop]，不许调公开的
+  /// [stop]（重进队列会等自己的排空 Future，死锁）。
+  Future<void> _doRefresh() async {
     debugRefreshCalls++;
     try {
       // B3：确保 tz.local 已初始化为固定东八区（Asia/Shanghai）
@@ -52,13 +96,13 @@ class OngoingNoticeService {
       final enabled =
           await Dao.instance.getSettingBool('ongoing_enabled', true);
       if (!enabled) {
-        await stop();
+        await _doStop();
         return;
       }
       final semester = await Dao.instance.getCurrentSemester();
       if (semester == null) {
         // 无当前学期（理论上不会发生）：清空常驻通知 + 停链兜底
-        await stop();
+        await _doStop();
         return;
       }
       final courses = await Dao.instance.getCoursesBySemester(semester.id!);
@@ -108,7 +152,7 @@ class OngoingNoticeService {
   }
 
   /// 停止常驻通知：取消通知 + 取消已排的链闹钟
-  Future<void> stop() async {
+  Future<void> _doStop() async {
     try {
       await NotificationService.instance.cancelOngoingCourseNotice();
     } catch (e) {
