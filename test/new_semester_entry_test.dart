@@ -464,7 +464,8 @@ class _MissingCurrent extends CurrentSemesterNotifier {
 class _FormHarness extends ConsumerWidget {
   const _FormHarness({required this.onResult, this.initial});
 
-  final void Function(Semester?) onResult;
+  final void Function(({Semester semester, bool startDatePicked})?)
+      onResult;
   final Semester? initial;
 
   @override

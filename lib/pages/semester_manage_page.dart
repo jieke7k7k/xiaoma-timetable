@@ -203,8 +203,9 @@ class SemesterManagePage extends ConsumerWidget {
 
   /// 新建学期：表单含名称、开学日期（日期选择器）、总周数（默认 20）
   Future<void> _createSemester(BuildContext context, WidgetRef ref) async {
-    final created = await showSemesterFormDialog(context);
-    if (created == null) return;
+    final result = await showSemesterFormDialog(context);
+    if (result == null) return;
+    final created = result.semester;
     try {
       await ref.read(semestersProvider.notifier).addSemester(created);
       if (context.mounted) {
@@ -226,8 +227,9 @@ class SemesterManagePage extends ConsumerWidget {
   /// `SemestersNotifier.updateSemester` 里（被编辑的是当前学期时才做），页面不自己拼。
   Future<void> _editSemester(
       BuildContext context, WidgetRef ref, Semester s) async {
-    final updated = await showSemesterFormDialog(context, initial: s);
-    if (updated == null) return;
+    final result = await showSemesterFormDialog(context, initial: s);
+    if (result == null) return;
+    final updated = result.semester;
     try {
       await ref.read(semestersProvider.notifier).updateSemester(updated);
       if (context.mounted) {

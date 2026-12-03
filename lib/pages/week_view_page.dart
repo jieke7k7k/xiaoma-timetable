@@ -406,8 +406,9 @@ class _WeekViewPageState extends ConsumerState<WeekViewPage>
   /// 入库与切换分开提示（复审 Bug 1）：入库失败才说「新建失败」，切换失败说
   /// 「已新建、请手动切换」——学期已入库时绝不能说新建失败，否则用户会重复创建。
   Future<void> _createSemesterFromMenu() async {
-    final created = await showSemesterFormDialog(context);
-    if (created == null || !mounted) return;
+    final result = await showSemesterFormDialog(context);
+    if (result == null || !mounted) return;
+    final created = result.semester;
     final notifier = ref.read(semestersProvider.notifier);
     late final int id;
     try {
@@ -2921,14 +2922,14 @@ class _PositionedCourseCard extends StatelessWidget {
 /// 每 30 秒由页面计时器触发重算，倒计时与上下课切换自动推进。
 /// - 上课中：「正在上课 · 摘要 ｜ 下一节 X HH:MM」（摘要自带时间段，不再重复下课时间）
 /// - 课前/课间：「下一节 · 摘要 · 还有多久」（未来的课带日期标签）
-/// - 无课：「近期暂无课程」
+/// - 无课：「暂无课程」
 /// 点击回到本周。
 /// 当前 / 下一节课状态条（1.2.0；C17 拆为独立有状态子组件）：
 /// 数据与常驻通知共用 [computeClassFocus]，每 30 秒仅局部刷新本状态条，
 /// 不再触发整页周视图重建；App 切后台自动停表、回前台立即刷新并起表。
 /// - 上课中：「正在上课 · 摘要 ｜ 下一节 X HH:MM」（摘要自带时间段，不再重复下课时间）
 /// - 课前/课间：「下一节 · 摘要 · 还有多久」（未来的课带日期标签）
-/// - 无课：「近期暂无课程」
+/// - 无课：「暂无课程」
 /// 点击回到本周。
 class _ClassFocusBar extends StatefulWidget {
   const _ClassFocusBar({
@@ -3049,7 +3050,7 @@ class _ClassFocusBarState extends State<_ClassFocusBar>
           : '下一节 · $dl ${nxt.summary}';
     } else {
       icon = Icons.event_available_outlined;
-      text = '近期暂无课程';
+      text = '暂无课程';
     }
     return Material(
       color: scheme.surfaceContainerHighest,

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xiaoma_timetable/models/school_entry.dart';
+import 'package:xiaoma_timetable/models/time_slot.dart';
 import 'package:xiaoma_timetable/pages/school_picker_page.dart';
 import 'package:xiaoma_timetable/services/school_catalog_service.dart';
 import 'package:xiaoma_timetable/utils/school_sections.dart';
@@ -122,7 +123,6 @@ void main() {
         home: SchoolPickerPage(
           semesterId: 1,
           catalogService: service,
-          enableStartDateConfirm: false,
         ),
       ),
     );
@@ -173,7 +173,8 @@ void main() {
                     builder: (_) => SchoolPickerPage(
                       semesterId: 1,
                       catalogService: service,
-                      enableStartDateConfirm: false,
+                      // WB_SPEC_268：传入已存的开学日期，应原样透传，不弹确认
+                      semesterStartDate: DateTime(2026, 8, 31),
                       webImportPageBuilder: (initialUrl) {
                         receivedUrl = initialUrl;
                         return Scaffold(
@@ -201,6 +202,8 @@ void main() {
     await tester.tap(find.text('浙江师范大学'));
     await drain(tester);
 
+    // WB_SPEC_268：点学校直接进教务，不再弹开学日期确认
+    expect(find.text('确认本学期开学日期'), findsNothing);
     expect(receivedUrl, 'https://jwxt.zjnu.edu.cn/');
 
     await tester.tap(find.text('模拟导入完成'));
@@ -209,6 +212,73 @@ void main() {
     expect(poppedResult, isNotNull);
     expect(poppedResult!.school?.name, '浙江师范大学');
     expect(poppedResult!.scheduleResult, same(fakeSchedule));
+    // WB_SPEC_268：已存的开学日期原样透传给核对页
+    expect(poppedResult!.confirmedStartDate, DateTime(2026, 8, 31));
+  });
+
+  testWidgets('选校器：手动输入教务网址直进网页导入，不弹日期确认（复审 T-2）',
+      (tester) async {
+    final tempDir = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('picker_manual_test'),
+    ))!;
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    final service = await buildService(tempDir);
+    String? receivedUrl;
+    SchoolWebImportResult? poppedResult;
+    final fakeSchedule = WebScheduleResult(const [], const []);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async {
+                poppedResult = await Navigator.of(context)
+                    .push<SchoolWebImportResult>(
+                  MaterialPageRoute(
+                    builder: (_) => SchoolPickerPage(
+                      semesterId: 1,
+                      catalogService: service,
+                      semesterStartDate: DateTime(2026, 8, 31),
+                      webImportPageBuilder: (initialUrl) {
+                        receivedUrl = initialUrl;
+                        return Scaffold(
+                          body: ElevatedButton(
+                            onPressed: () =>
+                                Navigator.of(context).pop(fakeSchedule),
+                            child: const Text('模拟导入完成'),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                );
+              },
+              child: const Text('打开选校器'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开选校器'));
+    await drain(tester);
+
+    await tester.tap(find.text('不在列表中？手动输入教务网址'));
+    await drain(tester);
+
+    // 手动输入不弹开学日期确认，直接进网页导入（initialUrl 为 null）
+    expect(find.text('确认本学期开学日期'), findsNothing);
+    expect(receivedUrl, isNull);
+
+    await tester.tap(find.text('模拟导入完成'));
+    await drain(tester);
+
+    expect(poppedResult, isNotNull);
+    expect(poppedResult!.school, isNull);
+    expect(poppedResult!.scheduleResult, same(fakeSchedule));
+    expect(poppedResult!.confirmedStartDate, DateTime(2026, 8, 31));
   });
 
   testWidgets('254：30 所学校分组、索引栏跳转与搜索态隐藏索引栏/最近使用区',
@@ -224,7 +294,6 @@ void main() {
         home: SchoolPickerPage(
           semesterId: 1,
           catalogService: service,
-          enableStartDateConfirm: false,
           webImportPageBuilder: (initialUrl) =>
               const Scaffold(body: Text('web')),
         ),
@@ -320,7 +389,6 @@ void main() {
         home: SchoolPickerPage(
           semesterId: 1,
           catalogService: service,
-          enableStartDateConfirm: false,
           webImportPageBuilder: (initialUrl) =>
               const Scaffold(body: Text('web')),
         ),
@@ -381,7 +449,6 @@ void main() {
         home: SchoolPickerPage(
           semesterId: 1,
           catalogService: service,
-          enableStartDateConfirm: false,
           webImportPageBuilder: (initialUrl) =>
               const Scaffold(body: Text('web')),
         ),
@@ -428,5 +495,72 @@ void main() {
 
     await gesture.up();
     await tester.pump();
+  });
+
+  testWidgets('266 S5 pickOnly：点学校直接 pop 回 SchoolEntry，不开网页导入',
+      (tester) async {
+    const preset = [
+      TimeSlot(section: 1, startTime: '08:00', endTime: '08:45'),
+    ];
+    final service = _FakeSchoolCatalogService(
+      schools: const [
+        SchoolEntry(
+          name: '有预设大学',
+          url: 'https://preset.edu.cn/',
+          timeSlots: preset,
+          initial: 'Y',
+        ),
+        SchoolEntry(
+          name: '无预设大学',
+          url: 'https://nopreset.edu.cn/',
+          initial: 'W',
+        ),
+      ],
+    );
+    SchoolEntry? popped;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async {
+                popped = await Navigator.of(context).push<SchoolEntry>(
+                  MaterialPageRoute(
+                    builder: (_) => SchoolPickerPage(
+                      semesterId: 1,
+                      catalogService: service,
+                      pickOnly: true,
+                    ),
+                  ),
+                );
+              },
+              child: const Text('打开选校器'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开选校器'));
+    await drain(tester);
+
+    // 仅选校模式没有手动输入入口
+    expect(find.text('不在列表中？手动输入教务网址'), findsNothing);
+
+    // 搜索无结果空态也不带手动输入
+    await tester.enterText(find.byType(TextField), '不存在的大学');
+    await drain(tester);
+    expect(find.text('未找到该学校，换个关键词试试'), findsOneWidget);
+    expect(find.text('未找到该学校，请手动输入网址'), findsNothing);
+    await tester.tap(find.byIcon(Icons.clear));
+    await drain(tester);
+
+    await tester.tap(find.text('有预设大学'));
+    await drain(tester);
+
+    expect(popped, isNotNull);
+    expect(popped!.name, '有预设大学');
+    expect(popped!.timeSlots, preset);
   });
 }

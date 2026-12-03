@@ -14,6 +14,7 @@ import '../models/time_slot.dart';
 import '../providers/providers.dart';
 import '../services/ocr_service.dart';
 import '../services/pdf_import.dart';
+import '../services/school_catalog_service.dart';
 import '../ui/app_select_field.dart';
 import '../ui/app_styles.dart';
 import '../utils/app_haptics.dart';
@@ -48,6 +49,10 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   /// 用户在本页选定的目标学期；为空时用当前激活学期
   Semester? _target;
 
+  /// WB_SPEC_268：目标学期是否刚在本页新建、且新建时用户是否在表单里主动选过
+  /// 开学日期。null = 不是刚新建（已有学期）；非 null 才进核对页轻提醒判断。
+  bool? _freshStartDatePicked;
+
   /// F8：导入流程防重入锁，防止 OCR/PDF 解析或弹窗期间连点并发触发
   bool _importing = false;
 
@@ -75,7 +80,11 @@ class _ImportPageState extends ConsumerState<ImportPage> {
             subtitle: '内置浏览器登录教务系统，打开课表页后抓取',
             onTap: _importing
                 ? null
-                : () => _guardedImport(target, (t) => _importWeb(context, t)),
+                : () => _guardedImport(
+                      target,
+                      (t) => _importWeb(context, t),
+                      confirmStartDate: false,
+                    ),
           ),
           _ImportTile(
             icon: Icons.photo_camera_outlined,
@@ -84,7 +93,11 @@ class _ImportPageState extends ConsumerState<ImportPage> {
             subtitle: '本地 OCR 识别课表截图（中文），可手动核对修正',
             onTap: _importing
                 ? null
-                : () => _guardedImport(target, (t) => _importImage(context, t)),
+                : () => _guardedImport(
+                      target,
+                      (t) => _importImage(context, t),
+                      confirmStartDate: false,
+                    ),
           ),
           _ImportTile(
             icon: Icons.calendar_month_outlined,
@@ -102,7 +115,11 @@ class _ImportPageState extends ConsumerState<ImportPage> {
             subtitle: '提取 PDF 文本后按相同流程解析',
             onTap: _importing
                 ? null
-                : () => _guardedImport(target, (t) => _importPdf(context, t)),
+                : () => _guardedImport(
+                      target,
+                      (t) => _importPdf(context, t),
+                      confirmStartDate: false,
+                    ),
           ),
         ],
       ),
@@ -208,22 +225,32 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       ),
     );
     if (picked == null || !context.mounted) return;
-    setState(() => _target = picked);
+    setState(() {
+      _target = picked;
+      // 选了已有学期：不再是「刚新建」，核对页不做新建轻提醒
+      _freshStartDatePicked = null;
+    });
   }
 
   /// 新建学期表单（WB_SPEC_256 §3.5）：在目标选择弹层关闭后弹出，
   /// 建好后写入并切换为当前学期，设为本次目标并给 SnackBar 反馈。
   Future<void> _createNewSemester() async {
     if (!mounted) return;
-    final created = await showSemesterFormDialog(context);
-    if (created == null || !mounted) return;
+    final result = await showSemesterFormDialog(context);
+    if (result == null || !mounted) return;
+    final created = result.semester;
     try {
       final id =
           await ref.read(semestersProvider.notifier).addSemester(created);
       await ref.read(semestersProvider.notifier).switchTo(id);
       if (!mounted) return;
       final target = created.copyWith(id: id, isCurrent: true);
-      setState(() => _target = target);
+      // WB_SPEC_268：记下新建时用户是否在表单里主动选过开学日期，
+      // 供核对页判断「刚新建且未主动选过日期」时是否轻提醒一次。
+      setState(() {
+        _target = target;
+        _freshStartDatePicked = result.startDatePicked;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('已新建并切换至「${created.name}」，课表将导入该学期')),
       );
@@ -238,10 +265,14 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   /// 导入前确认目标学期的开学日期（1.2.1）：未确认先弹窗，
   /// 弹窗里改了日期就直更数据库并同步本地目标；确认过直接放行。
   /// F8：在 action 执行前统一加 _importing 锁，覆盖 _startConfirmedForId 已确认场景。
+  /// WB_SPEC_268：只有 ICS 解析依赖开学日期才需要前置确认（[confirmStartDate]
+  /// 默认 true）；网页/图片/PDF 传 false——只走防重入锁，不再拦用户确认日期，
+  /// 开学日期收口到核对页内联展示。
   Future<void> _guardedImport(
     Semester? target,
-    Future<void> Function(Semester?) action,
-  ) async {
+    Future<void> Function(Semester?) action, {
+    bool confirmStartDate = true,
+  }) async {
     if (_importing) return;
     setState(() => _importing = true);
     try {
@@ -249,7 +280,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         await action(null);
         return;
       }
-      if (_startConfirmedForId != target.id) {
+      if (confirmStartDate && _startConfirmedForId != target.id) {
         final res = await showSemesterStartConfirmDialog(
           context,
           semesterName: target.name,
@@ -268,6 +299,9 @@ class _ImportPageState extends ConsumerState<ImportPage> {
           target = updated;
         }
         _startConfirmedForId = target.id;
+        // WB_SPEC_268 复审 D-3②：前置确认过日期 → 不再是「新建未选日期」，
+        // 核对页不应再弹轻提醒。
+        if (mounted) setState(() => _freshStartDatePicked = null);
       }
       // 注意：动作必须用（可能已改开学日期的）最新 target，不能用点击时捕获的旧对象
       await action(target);
@@ -442,12 +476,25 @@ class _ImportPageState extends ConsumerState<ImportPage> {
         );
         return;
       }
+      // S1：按 PDF 文本探测学校，取其预设作息（WB_SPEC_266 §5）；
+      // 探测不到时走核对页 S5 弹窗（问选学校看预设 / 用 45 分钟默认）。
+      List<TimeSlot>? schoolPresetTimeSlots;
+      try {
+        final schools = await SchoolCatalogService().loadSchools();
+        schoolPresetTimeSlots = PdfImport.detectSchoolTimeSlots(
+          pdfResult.lines,
+          schools,
+        );
+      } catch (_) {
+        // 读不到学校目录时行为不变
+      }
       await _openReview(
         context,
         pdfResult.courses,
         const [],
         target: target,
         ocrTimeSlots: pdfResult.timeSlots.isEmpty ? null : pdfResult.timeSlots,
+        schoolPresetTimeSlots: schoolPresetTimeSlots,
       );
     } catch (e) {
       if (!context.mounted) return;
@@ -466,7 +513,11 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     final picked = await Navigator.push<SchoolWebImportResult>(
       context,
       MaterialPageRoute(
-        builder: (_) => SchoolPickerPage(semesterId: target.id!),
+        builder: (_) => SchoolPickerPage(
+          semesterId: target.id!,
+          // WB_SPEC_268：选校器不再弹日期确认，直接把已存的开学日期透传给核对页
+          semesterStartDate: target.startDateParsed,
+        ),
       ),
     );
     if (picked == null || !context.mounted) return;
@@ -523,9 +574,24 @@ class _ImportPageState extends ConsumerState<ImportPage> {
           ocrTimeSlots: ocrTimeSlots,
           confirmedStartDate: confirmedStartDate,
           detectedCurrentWeek: detectedCurrentWeek,
+          // WB_SPEC_268：刚新建且新建时未主动选过日期 → 核对页轻提醒一次
+          isFreshSemesterWithoutPickedDate: _freshStartDatePicked == false,
         ),
       ),
     );
+    // WB_SPEC_268 复审 D-3①③：核对页可能改了开学日期（已落库），ImportPage
+    // 手里的 _target 是旧对象；且「刚新建未选日期」只提醒一次，二次导入
+    // 不应重复。返回后从 provider 同步最新学期、清掉新建标记。
+    if (!mounted) return;
+    final semesters = ref.read(semestersProvider).value ?? const <Semester>[];
+    Semester? latest;
+    for (final semester in semesters) {
+      if (semester.id == target.id) latest = semester;
+    }
+    setState(() {
+      if (latest != null) _target = latest;
+      _freshStartDatePicked = null;
+    });
   }
 
   /// 导入失败对话框：失败不是死胡同，提供「复制错误报告 / 重新选择 / 返回」

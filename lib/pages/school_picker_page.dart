@@ -3,13 +3,12 @@ import 'package:flutter/material.dart';
 import '../models/school_entry.dart';
 import '../services/school_catalog_service.dart';
 import '../utils/school_sections.dart';
-import '../utils/term_start_date_helper.dart';
 import '../utils/web_schedule_parser.dart';
-import '../widgets/app_dialog.dart';
 import 'web_import_page.dart';
 
 /// 选校器 → WebImportPage 链式回传给 ImportPage 的聚合结果
-/// 携带网页抓取结果、选中的学校条目（供 §8 作息兜底）与用户确认的开学日期（供 §9 周数比对）
+/// 携带网页抓取结果、选中的学校条目（供 §8 作息兜底）与目标学期已存的开学日期
+/// （WB_SPEC_268：选校器不再弹日期确认，核对页拿它做周数比对的基线）
 class SchoolWebImportResult {
   final WebScheduleResult scheduleResult;
   final SchoolEntry? school;
@@ -35,15 +34,21 @@ class SchoolPickerPage extends StatefulWidget {
   /// 可注入的 WebImportPage 构建器（便于 widget 测试，默认打开真实 WebImportPage）
   final Widget Function(String? initialUrl)? webImportPageBuilder;
 
-  /// 是否在进入登录页前弹出开学日期确认（§9，默认开启；测试时可关闭以聚焦选校流程）
-  final bool enableStartDateConfirm;
+  /// 目标学期已存的开学日期（第 1 周周一）：由调用方传入，选校器原样透传给
+  /// 核对页做周数比对基线。WB_SPEC_268：选校器本身不再弹日期确认、不读库。
+  final DateTime? semesterStartDate;
+
+  /// 仅选校模式（WB_SPEC_266 §5 S5）：点学校直接 pop 回 SchoolEntry，
+  /// 不开网页导入；手动输入入口一并隐藏。
+  final bool pickOnly;
 
   const SchoolPickerPage({
     super.key,
     required this.semesterId,
     this.catalogService,
     this.webImportPageBuilder,
-    this.enableStartDateConfirm = true,
+    this.semesterStartDate,
+    this.pickOnly = false,
   });
 
   @override
@@ -111,11 +116,18 @@ class _SchoolPickerPageState extends State<SchoolPickerPage> {
 
   bool get _isSearching => _query.trim().isNotEmpty;
 
-  /// 选中一所学校：记录最近使用 →（§9）确认开学日期 → 链式 push WebImportPage
+  /// 选中一所学校：记录最近使用 → 链式 push WebImportPage
+  /// （WB_SPEC_268：不再弹开学日期确认，直接进教务）
+  /// 仅选校模式（pickOnly）：直接 pop 回 SchoolEntry，不开网页导入。
   Future<void> _onSelectSchool(SchoolEntry school) async {
     await _catalogService.saveLastUsedUrl(school.url);
     if (mounted) {
       setState(() => _lastUsedSchool = school);
+    }
+    if (widget.pickOnly) {
+      if (!mounted) return;
+      Navigator.of(context).pop(school);
+      return;
     }
     await _openWebImport(school: school, initialUrl: school.url);
   }
@@ -129,12 +141,9 @@ class _SchoolPickerPageState extends State<SchoolPickerPage> {
     required SchoolEntry? school,
     required String? initialUrl,
   }) async {
-    DateTime? confirmedStartDate;
-    if (widget.enableStartDateConfirm) {
-      confirmedStartDate = await _showConfirmStartDateDialog();
-      // 用户在开学日期确认弹窗点了取消，停留在选校器
-      if (confirmedStartDate == null) return;
-    }
+    // WB_SPEC_268：选校器不再确认开学日期——直接把调用方传入的已存日期透传，
+    // 点学校即进教务；原先「取消就卡在选校器」的死锁随之消失。
+    final confirmedStartDate = widget.semesterStartDate;
 
     if (!mounted) return;
 
@@ -159,93 +168,6 @@ class _SchoolPickerPageState extends State<SchoolPickerPage> {
         ),
       );
     }
-  }
-
-  /// §9：选学校后先确认开学日期（默认秋季取 9 月 1 日所在周周一，春季取 3 月 1 日所在周周一）
-  /// WB_SPEC_256 §3.4 / §7：迁移至 AppDialog + AppDialogAction
-  Future<DateTime?> _showConfirmStartDateDialog() async {
-    DateTime selected = TermStartDateHelper.defaultStartDateFor(DateTime.now());
-
-    return showDialog<DateTime>(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            final dateText =
-                '${selected.year}-${selected.month.toString().padLeft(2, '0')}-${selected.day.toString().padLeft(2, '0')}';
-
-            return AppDialog(
-              title: '确认本学期开学日期',
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('将以此日期作为第 1 周周一，导入后将与教务系统当前周数核对。'),
-                  const SizedBox(height: 12),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: selected,
-                        firstDate: DateTime(selected.year - 1, 1, 1),
-                        lastDate: DateTime(selected.year + 1, 12, 31),
-                        helpText: '选择第 1 周开学日期',
-                      );
-                      if (picked != null) {
-                        setDialogState(() {
-                          selected = TermStartDateHelper.mondayOfWeek(picked);
-                        });
-                      }
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: Theme.of(context).colorScheme.outlineVariant,
-                        ),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.calendar_today_outlined, size: 18),
-                          const SizedBox(width: 8),
-                          Text(
-                            '$dateText（周一）',
-                            style: Theme.of(context).textTheme.bodyLarge,
-                          ),
-                          const Spacer(),
-                          Text(
-                            '修改',
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              actions: [
-                AppDialogAction(
-                  label: '取消',
-                  onPressed: () => Navigator.of(dialogContext).pop(null),
-                ),
-                AppDialogAction(
-                  label: '下一步',
-                  primary: true,
-                  onPressed: () => Navigator.of(dialogContext).pop(selected),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
   }
 
   @override
@@ -291,17 +213,18 @@ class _SchoolPickerPageState extends State<SchoolPickerPage> {
                     : _buildGroupedBody()),
           ),
 
-          // 4. 底部手动输入入口（始终保留）
-          const Divider(height: 1),
-          SafeArea(
-            top: false,
-            child: ListTile(
-              leading: const Icon(Icons.language),
-              title: const Text('不在列表中？手动输入教务网址'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: _onManualInput,
+          // 4. 底部手动输入入口（始终保留；仅选校模式下隐藏，手动网址要走网页导入）
+          if (!widget.pickOnly) const Divider(height: 1),
+          if (!widget.pickOnly)
+            SafeArea(
+              top: false,
+              child: ListTile(
+                leading: const Icon(Icons.language),
+                title: const Text('不在列表中？手动输入教务网址'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _onManualInput,
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -309,8 +232,16 @@ class _SchoolPickerPageState extends State<SchoolPickerPage> {
 
   /// 搜索态：平面过滤列表（不用 ScrollController，与分组列表隔离）
   Widget _buildSearchBody({required List<SchoolEntry> filtered}) {
-    // 搜索无结果空态（原样保留）
+    // 搜索无结果空态（原样保留；仅选校模式下没有手动输入入口，只提示换关键词）
     if (filtered.isEmpty) {
+      if (widget.pickOnly) {
+        return const Center(
+          child: Padding(
+            padding: EdgeInsets.only(top: 32),
+            child: Text('未找到该学校，换个关键词试试'),
+          ),
+        );
+      }
       return ListView(
         children: [
           const SizedBox(height: 32),

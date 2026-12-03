@@ -20,16 +20,19 @@ DateTime _clampSemesterDate(DateTime date) {
   return date;
 }
 
-/// 弹出学期表单；确认返回填好的学期，取消返回 null。
-/// 学期管理页、导入页（选目标学期时当场新建）与主页 ＋ 菜单（WB_SPEC_224）共用。
+/// 弹出学期表单；确认返回填好的学期与「用户是否在表单里主动选过开学日期」，
+/// 取消返回 null。学期管理页、导入页（选目标学期时当场新建）与主页 ＋ 菜单（WB_SPEC_224）共用。
 ///
 /// 传 [initial] 即进入编辑模式：回填该学期的名称 / 开学日期 / 总周数，
 /// 返回时保留原 id 与 isCurrent；不传就是原来的新建模式（返回无 id 的学期）。
-Future<Semester?> showSemesterFormDialog(
+/// [startDatePicked] 在新建模式下为真当且仅当用户在表单里点过一天；
+/// 编辑模式下日期由原学期回填，恒为真（日期不是静默的「今天」回落）。
+/// WB_SPEC_268：核对页据此判断「刚新建且未主动选过日期」时是否轻提醒一次。
+Future<({Semester semester, bool startDatePicked})?> showSemesterFormDialog(
   BuildContext context, {
   Semester? initial,
 }) {
-  return showDialog<Semester>(
+  return showDialog<({Semester semester, bool startDatePicked})>(
     context: context,
     builder: (ctx) => SemesterFormDialog(initial: initial),
   );
@@ -211,18 +214,26 @@ class SemesterFormDialogState extends ConsumerState<SemesterFormDialog> {
     final iso = DateFormat('yyyy-MM-dd').format(confirmed);
     Navigator.pop(
       context,
-      // 编辑模式保留 id 与 isCurrent（落库按 id 更新同一行）
-      initial == null
-          ? Semester(
-              name: name,
-              startDate: iso,
-              totalWeeks: weeks,
-            )
-          : initial.copyWith(
-              name: name,
-              startDate: iso,
-              totalWeeks: weeks,
-            ),
+      (
+        // 编辑模式保留 id 与 isCurrent（落库按 id 更新同一行）
+        semester: initial == null
+            ? Semester(
+                name: name,
+                startDate: iso,
+                totalWeeks: weeks,
+              )
+            : initial.copyWith(
+                name: name,
+                startDate: iso,
+                totalWeeks: weeks,
+              ),
+        // 新建模式下 _startDate 非 null 即用户在表单里主动点过一天；
+        // 编辑模式下日期由原学期回填，恒为真。
+        // WB_SPEC_268 复审 D-1：提交确认弹窗里改了日期也算主动选过——
+        // confirmed 与表单默认值不同即用户在弹窗里动过日期。
+        startDatePicked: _startDate != null ||
+            iso != DateFormat('yyyy-MM-dd').format(start),
+      ),
     );
   }
 

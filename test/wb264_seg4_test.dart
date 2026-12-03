@@ -136,7 +136,7 @@ void main() {
     });
 
     testWidgets('空名提交：内联红字出现，弹窗不关闭、不弹 SnackBar', (tester) async {
-      Semester? result;
+      ({Semester semester, bool startDatePicked})? result;
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
@@ -157,7 +157,7 @@ void main() {
     });
 
     testWidgets('周数清空提交：周数内联红字出现', (tester) async {
-      Semester? result;
+      ({Semester semester, bool startDatePicked})? result;
       await tester.pumpWidget(
         ProviderScope(
           child: MaterialApp(
@@ -307,7 +307,8 @@ void main() {
 class _FormHarness extends StatelessWidget {
   const _FormHarness({required this.onResult});
 
-  final void Function(Semester?) onResult;
+  final void Function(({Semester semester, bool startDatePicked})?)
+      onResult;
 
   @override
   Widget build(BuildContext context) {

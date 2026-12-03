@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../database/dao.dart';
 import '../main.dart';
 import '../models/course.dart';
+import '../models/school_entry.dart';
 import '../models/semester.dart';
 import '../models/time_slot.dart';
 import '../models/ui_settings.dart';
@@ -20,12 +21,44 @@ import '../utils/same_name_weeks.dart';
 import '../utils/slot_calibrator.dart';
 import '../utils/term_start_date_helper.dart';
 import '../utils/time_slots_checker.dart';
+import '../utils/week_calc.dart';
 import '../utils/week_infer.dart';
 import '../utils/week_parser.dart';
 import '../widgets/app_dialog.dart';
 import '../widgets/draft_edit_dialog.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/semester_form_dialog.dart';
 import 'import_conflicts_page.dart';
+import 'school_picker_page.dart';
+
+/// WB_SPEC_268：开学日期周数比对（纯函数，可单测）。
+///
+/// 由 [startDate] 算今日所在周数，与教务读到的 [detectedCurrentWeek] 比对；
+/// 不一致时返回按教务周数反推的建议开学日期。教务没读到周数（null）或一致时
+/// 不提示（mismatch 为 false）。
+({bool mismatch, DateTime? suggestedDate}) evaluateStartDateWeek({
+  required DateTime startDate,
+  required int? detectedCurrentWeek,
+  required DateTime today,
+}) {
+  if (detectedCurrentWeek == null) {
+    return (mismatch: false, suggestedDate: null);
+  }
+  final calcWeek = TermStartDateHelper.calculateWeekNumber(
+    startDate: startDate,
+    today: today,
+  );
+  if (calcWeek == detectedCurrentWeek) {
+    return (mismatch: false, suggestedDate: null);
+  }
+  return (
+    mismatch: true,
+    suggestedDate: TermStartDateHelper.suggestStartDateFromCurrentWeek(
+      detectedCurrentWeek: detectedCurrentWeek,
+      today: today,
+    ),
+  );
+}
 
 /// 导入预览页的作息选择：二选一（WB_SPEC_227，架构 A+：全局作息、零迁移）。
 ///
@@ -52,6 +85,7 @@ class ImportReviewPage extends ConsumerStatefulWidget {
     this.ocrTimeSlots,
     this.confirmedStartDate,
     this.detectedCurrentWeek,
+    this.isFreshSemesterWithoutPickedDate = false,
   });
 
   final List<Course> drafts;
@@ -75,11 +109,16 @@ class ImportReviewPage extends ConsumerStatefulWidget {
   /// §8 来源 3：OCR 图片识别出的作息
   final List<TimeSlot>? ocrTimeSlots;
 
-  /// §9：选校器里用户确认的开学日期（第 1 周周一）
+  /// WB_SPEC_268：开学日期（第 1 周周一）——web 流由选校器透传目标学期已存日期；
+  /// 其它来源为 null，内联展示回落到 target.startDateParsed。
   final DateTime? confirmedStartDate;
 
   /// §9：教务页读到的当前第 X 周（读不到为 null）
   final int? detectedCurrentWeek;
+
+  /// WB_SPEC_268：目标学期是否刚在本页导入流程里新建、且新建时用户未主动选过
+  /// 开学日期。仅当它为真且教务没读到周数时，核对页给一次轻量提示。
+  final bool isFreshSemesterWithoutPickedDate;
 
   @override
   ConsumerState<ImportReviewPage> createState() => _ImportReviewPageState();
@@ -92,6 +131,16 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
   bool _done = false;
   // 周次超出学期总周数时，是否顺手把总周数扩到推断值（默认勾选）
   bool _extendTotalWeeks = true;
+
+  // —— 开学日期内联展示（WB_SPEC_268）——
+  /// 当前内联展示的开学日期：初值 = 确认过的日期（web 流）或目标学期已存日期；
+  /// 用户点「修改」或采纳提示条后更新，点「确认导入」时以它为准写库。
+  late DateTime _startDate;
+  /// 用户已对周数不一致提示条点过「保持不变」：不再追问，直到日期被改动。
+  bool _startDateHintDismissed = false;
+  /// WB_SPEC_268 复审 D-2：用户在核对页手动改过日期后，轻提醒不再显示
+  /// （已不是「新建时未选、按本周周一填写」的状态）。
+  bool _startDateModifiedInReview = false;
 
   // —— 导入作息选择（WB_SPEC_227）——
   /// 是否渲染作息选择卡片：仅 timeBlocks 非空且预演 diff 非空时为 true
@@ -126,6 +175,11 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
   void initState() {
     super.initState();
     _drafts = List.of(widget.drafts);
+    // WB_SPEC_268 复审 D-4：初值归一化到周一——历史脏数据（未对齐）不进 UI，
+    // 否则行内「（周一）」文案会与实际星期矛盾。
+    _startDate = WeekCalc.alignToMonday(
+      widget.confirmedStartDate ?? widget.targetSemester.startDateParsed,
+    );
     // 存下预演 Future 供 _importAll 开头 await（复审 Bug 1 的门禁）；
     // 存字段即是处理，不用再包 unawaited（复审优化 3 顺带解决）。
     _schedulePreviewFuture = _prepareSchedulePreview();
@@ -372,6 +426,23 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
         }
       }
 
+      // WB_SPEC_268：开学日期收口到这里——以内联展示的值为准写库。
+      // 只有改过才写；写失败不回滚已导入的课程（与总周数补齐同一策略）。
+      // _saveStartDate 内部会先读最新学期再写，避免盖掉上面刚补的总周数；
+      // 读不到列表的回落路径用补齐后的总周数兜底。
+      if (_startDateIso != target.startDate) {
+        try {
+          await _saveStartDate(
+            target.copyWith(
+              totalWeeks: extendedTo > 0 ? extendedTo : target.totalWeeks,
+            ),
+            _startDate,
+          );
+        } catch (e) {
+          debugPrint('保存开学日期失败：$e');
+        }
+      }
+
       if (mounted) {
         _done = true; // 导入完成，弹窗关闭后直接返回，不再弹「放弃核对」
         await showDialog<void>(
@@ -430,12 +501,6 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
           } catch (e) {
             debugPrint('作息时间检查外抛异常（已忽略）：$e');
           }
-          // WB_SPEC_249 §9：再检查周数（开学日期）。
-          try {
-            await _checkAndPromptTermStartDate();
-          } catch (e) {
-            debugPrint('周数检查外抛异常（已忽略）：$e');
-          }
           if (mounted) {
             if (goToTimeSettings) {
               Navigator.pushReplacementNamed(context, '/time-settings');
@@ -491,38 +556,20 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     // ICS：时间块已在选择卡片里处理过，不再重复问
     if (widget.timeBlocks.isNotEmpty) return false;
 
-    final incoming = TimeSlotsChecker.pickPreferredSlots(
+    final preferred = TimeSlotsChecker.pickPreferredSlots(
       fromWebPage: widget.webTimeSlots,
       fromSchoolPreset: widget.schoolPresetTimeSlots,
       fromOcr: widget.ocrTimeSlots,
     );
 
-    // 三个来源都没读到时间：弹窗说明当前沿用的是旧作息，请用户确认
-    if (incoming == null || incoming.isEmpty) {
-      final goEdit = await _showTimeSlotDialog<bool>(
-        (dialogContext) {
-          return AppDialog(
-            title: '未读到该校作息时间',
-            content: const Text(
-              '本次导入未读取到该校作息时间，当前沿用既有作息'
-              '（默认为浙师大时间），请确认是否正确。',
-            ),
-            actions: [
-              AppDialogAction(
-                label: '去修改作息',
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-              ),
-              AppDialogAction(
-                label: '时间是对的',
-                primary: true,
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-              ),
-            ],
-          );
-        },
-      );
-      return goEdit ?? false;
-    }
+    // S5（WB_SPEC_266 §5）：三个来源都没读到时间——不再静默沿用旧作息，
+    // 先弹窗问要不要选学校看预设、或直接用 45 分钟通用默认；选完的作息
+    // 继续走下面同一套「一致/不同」确认流程。
+    // 用 final 接（不用 var）：后面弹窗闭包里用，final 的提升进闭包不会丢。
+    final incoming = (preferred == null || preferred.isEmpty)
+        ? await _resolveNoTimeSlots()
+        : preferred;
+    if (incoming == null || incoming.isEmpty) return false;
 
     final currentSlots = await ref.read(timeSlotsProvider.future);
     final compare = TimeSlotsChecker.compare(
@@ -616,6 +663,74 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     return false;
   }
 
+  /// S5：没读到作息时间时的兜底选择（WB_SPEC_266 §5）。
+  ///
+  /// [选择学校]进选校器（仅选校模式）：有预设用预设，无预设先明说再用 45 分钟
+  /// 通用默认；[用45分钟通用作息]直接用默认。返回选定的作息；
+  /// 返回 null 表示用户取消/关掉弹窗（沿用既有作息，不再追问）。
+  Future<List<TimeSlot>?> _resolveNoTimeSlots() async {
+    final action = await _showTimeSlotDialog<String>(
+      (dialogContext) {
+        return AppDialog(
+          title: '未读到该校作息时间',
+          content: const Text(
+            '本次导入未读取到该校作息时间。要不要选一下学校，看看有没有预设的作息？'
+            '也可以直接按 45 分钟通用作息填入，之后可以在设置里改。',
+          ),
+          actions: [
+            AppDialogAction(
+              label: '选择学校',
+              onPressed: () => Navigator.of(dialogContext).pop('pick'),
+            ),
+            AppDialogAction(
+              label: '用45分钟通用作息',
+              primary: true,
+              onPressed: () => Navigator.of(dialogContext).pop('default'),
+            ),
+          ],
+        );
+      },
+    );
+    if (action == null) return null;
+    if (action == 'default') return TimeSlotsChecker.generic45MinSlots;
+    final semesterId = widget.targetSemester.id;
+    if (semesterId == null) return TimeSlotsChecker.generic45MinSlots;
+    if (!mounted) return null;
+    final school = await Navigator.of(context).push<SchoolEntry>(
+      MaterialPageRoute(
+        builder: (_) => SchoolPickerPage(
+          semesterId: semesterId,
+          pickOnly: true,
+        ),
+      ),
+    );
+    // 选校器里按返回、没挑学校：重回 S5 弹窗让用户再选（用默认或再挑），
+    // 不许静默沿用旧作息；弹窗本身关掉（action == null）才算取消。
+    if (school == null) return _resolveNoTimeSlots();
+    final resolved = TimeSlotsChecker.resolvePickedSchoolSlots(school);
+    if (resolved.hadPreset) return resolved.slots;
+    // 该校没有预设：明说，改用 45 分钟通用默认。
+    if (!mounted) return TimeSlotsChecker.generic45MinSlots;
+    await _showTimeSlotDialog<void>(
+      (dialogContext) {
+        return AppDialog(
+          title: '该校没有预设作息',
+          content: Text(
+            '「${school.name}」没有预设作息，已按 45 分钟通用作息（每节 45 分钟）填入，请确认。',
+          ),
+          actions: [
+            AppDialogAction(
+              label: '知道了',
+              primary: true,
+              onPressed: () => Navigator.of(dialogContext).pop(),
+            ),
+          ],
+        );
+      },
+    );
+    return TimeSlotsChecker.generic45MinSlots;
+  }
+
   /// WB_SPEC_249 §8：把推算出的午间/晚间空档写进分段点与休息时段设置。
   /// 只覆写推算出非 null 的那条；另一条保持原样。写库失败静默忽略。
   Future<void> _applyBreakBands(BreakBandSuggestion suggestion) async {
@@ -641,131 +756,6 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     } catch (e) {
       debugPrint('带子同步失败（已忽略）：$e');
     }
-  }
-
-  /// WB_SPEC_249 §9：导入完成后比对教务页当前周数与用户确认的开学日期；
-  /// 不一致则弹窗请用户重定开学日期。
-  ///
-  /// 教务页读不到当前周数时，以用户确认的开学日期为准，不弹窗；
-  /// 用户没在选校器确认开学日期（其它导入来源）时直接返回。
-  Future<void> _checkAndPromptTermStartDate() async {
-    final confirmed = widget.confirmedStartDate;
-    final detectedWeek = widget.detectedCurrentWeek;
-
-    if (confirmed == null) return;
-    final target = widget.targetSemester;
-
-    // 教务页读不到当前周数时，以用户确认的开学日期为准，不弹窗
-    if (detectedWeek == null) {
-      await _saveStartDate(target, confirmed);
-      return;
-    }
-
-    final today = DateTime.now();
-    final calcWeek = TermStartDateHelper.calculateWeekNumber(
-      startDate: confirmed,
-      today: today,
-    );
-    if (calcWeek == detectedWeek) {
-      await _saveStartDate(target, confirmed);
-      return;
-    }
-    if (!mounted) return;
-
-    final suggested = TermStartDateHelper.suggestStartDateFromCurrentWeek(
-      detectedCurrentWeek: detectedWeek,
-      today: today,
-    );
-    final firstDate = DateTime(today.year - 1, 1, 1);
-    final lastDate = DateTime(today.year + 1, 12, 31);
-    DateTime pickedDate = suggested;
-
-    // WB_SPEC_256 §3.4 / §7：迁移至 AppDialog + AppDialogAction
-    final finalDate = await showDialog<DateTime>(
-      context: context,
-      builder: (dialogContext) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            final fmt = (DateTime d) =>
-                '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-
-            return AppDialog(
-              title: '当前周数不一致',
-              content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '按已确认的开学日期（${fmt(confirmed)}），今日为第 $calcWeek 周；\n'
-                    '教务系统显示当前为第 $detectedWeek 周。',
-                  ),
-                  const SizedBox(height: 12),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () async {
-                      final d = await showDatePicker(
-                        context: context,
-                        initialDate: TermStartDateHelper.clampDate(
-                            pickedDate, firstDate, lastDate),
-                        firstDate: firstDate,
-                        lastDate: lastDate,
-                        helpText: '重新选择第 1 周开学日期',
-                      );
-                      if (d != null) {
-                        setDialogState(() {
-                          pickedDate = TermStartDateHelper.mondayOfWeek(d);
-                        });
-                      }
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: Theme.of(context).colorScheme.outlineVariant,
-                        ),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.calendar_today_outlined, size: 18),
-                          const SizedBox(width: 8),
-                          Text('建议开学日期：${fmt(pickedDate)}'),
-                          const Spacer(),
-                          Text(
-                            '修改',
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-              actions: [
-                AppDialogAction(
-                  label: '仍用原日期',
-                  onPressed: () => Navigator.of(dialogContext).pop(confirmed),
-                ),
-                AppDialogAction(
-                  label: '采用此开学日期',
-                  primary: true,
-                  onPressed: () => Navigator.of(dialogContext).pop(pickedDate),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    await _saveStartDate(target, finalDate ?? confirmed);
   }
 
   /// 把开学日期写进目标学期：走学期管理页「编辑学期」的同一个入口
@@ -883,6 +873,168 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     final min = sorted.first;
     final max = sorted.last;
     return min == max ? '$min' : '$min–$max';
+  }
+
+  String get _startDateIso =>
+      '${_startDate.year}-${_startDate.month.toString().padLeft(2, '0')}-${_startDate.day.toString().padLeft(2, '0')}';
+
+  /// WB_SPEC_268：点「修改」改开学日期。范围与新建学期表单同一口径
+  /// （2020–2035），选后自动对齐到所在周周一；改了日期就重新参与周数比对。
+  Future<void> _pickStartDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: TermStartDateHelper.clampDate(
+        _startDate,
+        kSemesterFirstDate,
+        kSemesterLastDate,
+      ),
+      firstDate: kSemesterFirstDate,
+      lastDate: kSemesterLastDate,
+      helpText: '选择第 1 周开学日期',
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _startDate = WeekCalc.alignToMonday(picked);
+      // 日期改了：之前「保持不变」的表态作废，重新比对
+      _startDateHintDismissed = false;
+      // WB_SPEC_268 复审 D-2：手动改过日期，轻提醒不再显示。
+      _startDateModifiedInReview = true;
+    });
+  }
+
+  /// WB_SPEC_268：开学日期内联区——目标学期横幅下方一行展示 + 提示条。
+  ///
+  /// 周数不一致时亮高亮提示条（采纳/保持不变）；教务没读到周数且是刚新建、
+  /// 新建时又没主动选过日期时，给一次轻量提示；其余情况只展示、可点改。
+  Widget _buildStartDateSection(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final evaluation = evaluateStartDateWeek(
+      startDate: _startDate,
+      detectedCurrentWeek: widget.detectedCurrentWeek,
+      today: DateTime.now(),
+    );
+    final showHint = evaluation.mismatch && !_startDateHintDismissed;
+    // WB_SPEC_268 复审 R-1：只有 ICS 会传 timeBlocks（_importIcs 的
+    // parsed.timeBlocks），其余来源为空。
+    final isIcs = widget.timeBlocks.isNotEmpty;
+    final showLightPrompt = widget.detectedCurrentWeek == null &&
+        widget.isFreshSemesterWithoutPickedDate &&
+        !_startDateModifiedInReview;
+    final suggested = evaluation.suggestedDate;
+    final fmt = (DateTime d) =>
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    return Container(
+      key: const Key('import-start-date-section'),
+      width: double.infinity,
+      color: cs.primaryContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            key: const Key('import-start-date-row'),
+            // WB_SPEC_268 复审 R-1：ICS 课程周次已按导入前确认的日期静态换算，
+            // 核对页改日期会让整表周次静默错位——ICS 只读展示，不提供「修改」。
+            onTap: isIcs ? null : _pickStartDate,
+            child: ConstrainedBox(
+              // WB_SPEC_268 复审 R-2：热区不低于 44dp，单手可点。
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Row(
+                children: [
+                  const Icon(Icons.calendar_today_outlined, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '开学日期：$_startDateIso（周一）',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  if (!isIcs)
+                    Text(
+                      '修改',
+                      style: TextStyle(color: cs.primary, fontSize: 13),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (showHint && suggested != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              key: const Key('import-start-date-hint'),
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: cs.tertiaryContainer,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '教务显示当前第 ${widget.detectedCurrentWeek} 周，'
+                    '建议调整为 ${fmt(suggested)}（周一）',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: cs.onTertiaryContainer,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      TextButton(
+                        key: const Key('import-start-date-adopt'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: Size.zero,
+                        ),
+                        onPressed: () {
+                          AppHaptics.tap();
+                          setState(() {
+                            _startDate = suggested;
+                            _startDateHintDismissed = false;
+                          });
+                        },
+                        child: const Text('采纳'),
+                      ),
+                      TextButton(
+                        key: const Key('import-start-date-keep'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: Size.zero,
+                        ),
+                        onPressed: () {
+                          AppHaptics.tap();
+                          setState(() => _startDateHintDismissed = true);
+                        },
+                        child: const Text('保持不变'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (showLightPrompt) ...[
+            const SizedBox(height: 8),
+            Row(
+              key: const Key('import-start-date-prompt'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline, size: 16, color: cs.onPrimaryContainer),
+                const SizedBox(width: 6),
+                const Expanded(
+                  child: Text(
+                    '新建学期时未选开学日期，当前按本周周一填写，请核对。',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   /// 周次溢出提示条：草稿最晚周次超过目标学期总周数时才出现，
@@ -1142,11 +1294,14 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Text(
                 '导入到《${widget.targetSemester.name}》 · '
-                '开学 ${widget.targetSemester.startDate} · '
+                // WB_SPEC_268：显示内联日期（用户改过/采纳后这里跟着变）
+                '开学 $_startDateIso · '
                 '共 ${widget.targetSemester.totalWeeks} 周',
                 style: const TextStyle(fontSize: 13),
               ),
             ),
+            // WB_SPEC_268：开学日期内联区（展示 + 周数提示条 + 轻提醒）
+            _buildStartDateSection(context),
             // 未读到作息提示：三个来源都没读到时间且不是 ICS（ICS 自带时间块），
             // 导入后将保留当前作息——当场告诉用户，别等他发现时间不对才知道
             if (widget.timeBlocks.isEmpty &&
