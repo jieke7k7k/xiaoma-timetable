@@ -34,6 +34,18 @@ import 'school_picker_page.dart';
 /// 目标学期显式贯穿解析（ICS 按目标学期开学日算周次）、核对与入库——
 /// 不再中途偷读全局状态，杜绝「以为导进新学期、实际撞上旧学期课程」的误报。
 /// 三种导入方式：ICS 文件、图片 OCR、PDF 文件；结果先进核对页，不直接入库。
+/// 按解析出的课表算总周数（WB_SPEC_270 §2.4）：取所有课程的最大周次；
+/// 无课程时返回 0（调用方不动原值）。顶层纯函数，供测试直接断言。
+int detectedTotalWeeks(List<Course> courses) {
+  var maxWeek = 0;
+  for (final c in courses) {
+    for (final w in c.weeks) {
+      if (w > maxWeek) maxWeek = w;
+    }
+  }
+  return maxWeek;
+}
+
 class ImportPage extends ConsumerStatefulWidget {
   const ImportPage({super.key});
 
@@ -236,7 +248,8 @@ class _ImportPageState extends ConsumerState<ImportPage> {
   /// 建好后写入并切换为当前学期，设为本次目标并给 SnackBar 反馈。
   Future<void> _createNewSemester() async {
     if (!mounted) return;
-    final result = await showSemesterFormDialog(context);
+    final result =
+        await showSemesterFormDialog(context, hideWeeksField: true);
     if (result == null || !mounted) return;
     final created = result.semester;
     try {
@@ -553,6 +566,22 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     DateTime? confirmedStartDate,
     int? detectedCurrentWeek,
   }) async {
+    // WB_SPEC_270 §2.4：刚新建的学期，总周数按解析出的课表自动算（取最大周次），
+    // 核对页顶部显示出来让用户确认；已有学期不触发；检测失败/无课程时不动。
+    var effectiveTarget = target;
+    if (_freshStartDatePicked != null && courses.isNotEmpty) {
+      final detectedMax = detectedTotalWeeks(courses);
+      if (detectedMax > 0 && detectedMax != target.totalWeeks) {
+        try {
+          final updated = target.copyWith(totalWeeks: detectedMax);
+          await ref.read(semestersProvider.notifier).updateSemester(updated);
+          effectiveTarget = updated;
+          if (mounted) setState(() => _target = updated);
+        } catch (e) {
+          debugPrint('270 总周数自动检测写库失败（已忽略）：$e');
+        }
+      }
+    }
     if (errors.isNotEmpty && context.mounted) {
       await showAppInfoDialog(
         context,
@@ -566,7 +595,7 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       MaterialPageRoute(
         builder: (_) => ImportReviewPage(
           drafts: courses,
-          targetSemester: target,
+          targetSemester: effectiveTarget,
           timeBlocks: timeBlocks,
           webImportSummary: summary,
           webTimeSlots: webTimeSlots,

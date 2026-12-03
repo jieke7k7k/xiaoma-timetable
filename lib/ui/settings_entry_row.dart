@@ -130,8 +130,10 @@ class SettingsEntryRow extends StatelessWidget {
                 const SizedBox(width: 6),
                 Icon(
                   Icons.chevron_right,
-                  size: 20,
-                  color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                  // WB_SPEC_270 §2.6：入口行一眼能看出能点（此前 20px + 60% 灰，
+                  // 他真机反馈「不说都不知道能点」）
+                  size: 22,
+                  color: scheme.primary,
                 ),
               ],
             ],

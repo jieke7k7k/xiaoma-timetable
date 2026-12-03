@@ -193,17 +193,10 @@ void main() {
       expect(find.text('新建学期'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField).first, '大三下学期');
+      // WB_SPEC_270：新建提交不再弹确认开学日期弹窗，直接建好设为目标
       await tapAndSettle(
         tester,
         find.text('创建'),
-        waitFor: find.text('确认开学日期'),
-      );
-
-      // 落库前过目确认开学日期
-      expect(find.text('确认开学日期'), findsOneWidget);
-      await tapAndSettle(
-        tester,
-        find.text('确认无误'),
         waitFor: find.text('导入到：大三下学期'),
       );
 

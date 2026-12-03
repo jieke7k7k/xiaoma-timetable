@@ -12,6 +12,7 @@ import 'package:xiaoma_timetable/main.dart';
 import 'package:xiaoma_timetable/models/semester.dart';
 import 'package:xiaoma_timetable/providers/providers.dart';
 import 'package:xiaoma_timetable/utils/sunday_dialog.dart';
+import 'package:xiaoma_timetable/utils/term_start_date_helper.dart';
 import 'package:xiaoma_timetable/widgets/semester_form_dialog.dart';
 
 /// WB_SPEC_224：新建课表（＋ 菜单入口）
@@ -22,7 +23,7 @@ import 'package:xiaoma_timetable/widgets/semester_form_dialog.dart';
 ///    超出生效区间回落今天）；
 /// 2. 表单：新建默认周数 = 当前学期周数、无当前学期回落 20、编辑模式仍取
 ///    initial.totalWeeks；日历打开停在推测月份 1 号（秋→次年 3 月、春→当年 9 月）；
-///    表单不预填日期；对齐小提示存在；
+///    表单预填本季默认日期（WB_SPEC_270）；对齐小提示存在；
 /// 3. ＋ 菜单：三行齐全；点「新建课表」弹新建表单；建好后切到新课表（空学期、第 1 周）。
 void main() {
   setUpAll(() {
@@ -202,15 +203,21 @@ void main() {
       isCurrent: true,
     );
 
-    testWidgets('新建：总周数默认 = 当前学期总周数，日期不预填', (tester) async {
+    testWidgets('新建：总周数默认 = 当前学期总周数，日期预填本季默认（270）', (tester) async {
       await pumpForm(tester, current: current);
 
       expect(find.text('新建学期'), findsOneWidget);
       final fields = tester.widgetList<TextField>(find.byType(TextField)).toList();
       expect(fields.first.controller!.text, isEmpty, reason: '名称不预填');
       expect(fields.last.controller!.text, '16', reason: '总周数跟当前课表走');
-      // 表单里没有假日期
-      expect(find.text('默认从本周开始'), findsOneWidget);
+      // 270：开学日期预填本季默认（不再是「默认从本周开始」）
+      final season = TermStartDateHelper.defaultStartDateFor(DateTime.now());
+      final weekdayCn =
+          ['一', '二', '三', '四', '五', '六', '日'][season.weekday - 1];
+      final iso =
+          '${season.year}-${season.month.toString().padLeft(2, '0')}-${season.day.toString().padLeft(2, '0')}（周$weekdayCn）';
+      expect(find.text(iso), findsOneWidget);
+      expect(find.text('默认从本周开始'), findsNothing);
     });
 
     testWidgets('新建：读不到当前学期时总周数回落 20', (tester) async {
@@ -218,7 +225,13 @@ void main() {
 
       final fields = tester.widgetList<TextField>(find.byType(TextField)).toList();
       expect(fields.last.controller!.text, '20');
-      expect(find.text('默认从本周开始'), findsOneWidget);
+      // 270：日期照样预填本季默认（与当前学期无关）
+      final season = TermStartDateHelper.defaultStartDateFor(DateTime.now());
+      final weekdayCn =
+          ['一', '二', '三', '四', '五', '六', '日'][season.weekday - 1];
+      final iso =
+          '${season.year}-${season.month.toString().padLeft(2, '0')}-${season.day.toString().padLeft(2, '0')}（周$weekdayCn）';
+      expect(find.text(iso), findsOneWidget);
     });
 
     testWidgets('编辑：仍取该学期自己的总周数（不读当前学期）', (tester) async {
@@ -241,8 +254,10 @@ void main() {
     });
   });
 
-  group('学期表单：日历停在推测月份，但不预填日期', () {
-    testWidgets('秋季开学（2026-09-07）→ 日历停在 2027 年 3 月', (tester) async {
+  group('学期表单：日历打开在预填的本季默认月（WB_SPEC_270）', () {
+    // 270：表单预填本季默认日期，日历打开即停在该日期那月；
+    // 预填值只看今天、不看当前学期是哪季。
+    testWidgets('秋季学期当前：日历停在本季默认月', (tester) async {
       await pumpForm(
         tester,
         current: const Semester(
@@ -260,16 +275,24 @@ void main() {
       final picker = tester.widget<CalendarDatePicker>(
         find.byType(CalendarDatePicker),
       );
-      expect(picker.initialDate, DateTime(2027, 3, 1));
+      expect(
+        picker.initialDate,
+        TermStartDateHelper.defaultStartDateFor(DateTime.now()),
+      );
 
-      // 取消后表单仍是「未选日期」——推测月份只翻页，不写进表单
+      // 取消后表单仍是预填的本季默认——推测月份不再写进表单
       await tester.tap(find.text('取消').last);
       await tester.pumpAndSettle();
-      expect(find.text('默认从本周开始'), findsOneWidget);
-      expect(find.textContaining('2027-03-01'), findsNothing);
+      final season = TermStartDateHelper.defaultStartDateFor(DateTime.now());
+      final weekdayCn =
+          ['一', '二', '三', '四', '五', '六', '日'][season.weekday - 1];
+      final iso =
+          '${season.year}-${season.month.toString().padLeft(2, '0')}-${season.day.toString().padLeft(2, '0')}（周$weekdayCn）';
+      expect(find.text(iso), findsOneWidget);
+      expect(find.text('默认从本周开始'), findsNothing);
     });
 
-    testWidgets('春季开学（2026-03-02）→ 日历停在 2026 年 9 月', (tester) async {
+    testWidgets('春季学期当前：日历同样停在本季默认月（与当前学期无关）', (tester) async {
       await pumpForm(
         tester,
         current: const Semester(
@@ -287,7 +310,10 @@ void main() {
       final picker = tester.widget<CalendarDatePicker>(
         find.byType(CalendarDatePicker),
       );
-      expect(picker.initialDate, DateTime(2026, 9, 1));
+      expect(
+        picker.initialDate,
+        TermStartDateHelper.defaultStartDateFor(DateTime.now()),
+      );
     });
 
     testWidgets('编辑模式：日历停在原开学日期那月', (tester) async {
@@ -359,7 +385,7 @@ void main() {
         ),
       );
 
-      const hint = '点选任意日期，将自动对齐至当周周一';
+      const hint = '开学日期按所选保存，第 1 周从当周周一开始算';
       expect(find.text(hint), findsOneWidget);
       expect(find.byIcon(Icons.info_outline), findsOneWidget);
       expect(
@@ -405,7 +431,7 @@ void main() {
       final fields =
           tester.widgetList<TextField>(find.byType(TextField)).toList();
       expect(fields.last.controller!.text, '16', reason: '当前学期 16 周');
-      expect(find.text('点选任意日期，将自动对齐至当周周一'), findsOneWidget);
+      expect(find.text('开学日期按所选保存，第 1 周从当周周一开始算'), findsOneWidget);
       await settlePendingDbTimers(tester);
     });
 
@@ -417,11 +443,10 @@ void main() {
       await tapAndSettle(tester, find.text('新建课表'), waitFor: find.text('新建学期'));
 
       await tester.enterText(find.byType(TextField).first, '大四上学期');
-      await tapAndSettle(tester, find.text('创建'), waitFor: find.text('确认开学日期'));
-      // 保存前的开学日期确认弹窗不动，照常确认
+      // WB_SPEC_270：新建提交不再弹确认开学日期弹窗，直接建好切换
       await tapAndSettle(
         tester,
-        find.text('确认无误'),
+        find.text('创建'),
         waitFor: find.text('已新建并切换到「大四上学期」'),
       );
 
@@ -432,8 +457,14 @@ void main() {
       expect(current?.name, '大四上学期');
       expect(current?.totalWeeks, 16);
 
-      // 新课表是空学期、回到第 1 周
-      expect(find.textContaining('第 1 周'), findsWidgets);
+      // 新课表是空学期；周次按预填的本季默认开学日算（12 月是第 14 周，
+      // 不再是旧的「默认本周开始」第 1 周）
+      final season = TermStartDateHelper.defaultStartDateFor(DateTime.now());
+      final week = TermStartDateHelper.calculateWeekNumber(
+        startDate: season,
+        today: DateTime.now(),
+      );
+      expect(find.textContaining('第 $week 周'), findsWidgets);
       expect(find.text('本周没有课程'), findsOneWidget);
       await settlePendingDbTimers(tester);
     });

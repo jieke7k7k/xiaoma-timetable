@@ -87,6 +87,19 @@ void main() {
                 .millisecondsSinceEpoch,
       ),
     );
+    // WB_SPEC_270：行数按最晚有课节次收起，只有一门 1–2 节课时第 3/5 节行不存在，
+    // §8 用例长按周二第 3 节、点周四第 5 节——补一门周五 11–12 节的课把网格撑到 12 行。
+    await Dao.instance.insertCourse(
+      Course(
+        semesterId: semester.id!,
+        name: '晚课',
+        colorValue: 0xFF6B8E7B,
+        dayOfWeek: 5,
+        startSection: 11,
+        endSection: 12,
+        weeks: List.generate(20, (i) => i + 1),
+      ),
+    );
   });
 
   tearDown(() async {

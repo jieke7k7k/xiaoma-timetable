@@ -25,6 +25,7 @@ import '../utils/next_class.dart';
 import '../utils/override_effect.dart';
 import '../utils/semester_export_helper.dart';
 import '../utils/slot_layout.dart';
+import '../utils/time_slots_checker.dart';
 import '../utils/sunday_dialog.dart';
 import '../utils/week_calc.dart';
 import '../ui/app_popup_menu.dart';
@@ -1512,7 +1513,11 @@ class _GridArea extends ConsumerWidget {
     final semester = ref.watch(currentSemesterProvider).value;
     final slots = ref.watch(timeSlotsProvider).value ?? [];
     if (semester == null || slots.isEmpty) return const SizedBox.shrink();
-    final sectionCount = slots.length;
+    // WB_SPEC_270 §2.1：行数按当前学期所有课程的最晚结束节次收起尾部空行
+    final sectionCount = TimeSlotsChecker.effectiveSectionCount(
+      slots: slots,
+      courses: ref.watch(coursesProvider).value ?? const [],
+    );
     final ui = ref.watch(uiSettingsProvider).value ?? const UiSettings();
     // 分隔带位置由「作息分段设置」驱动；provider 未加载完成时回退默认值（午间 5 / 晚间 9）
     // 今天列高亮：正在看的就是本周且今天在显示列里时才算（开关 1.2.6）
@@ -1625,7 +1630,8 @@ class _GridArea extends ConsumerWidget {
                     children: [
                       // 左侧时间轴（与网格共用行高 + 分隔带占位，随网格一起滚动）
                       _TimeAxis(
-                        slots: slots,
+                        // 与网格同行数：时间轴只画到有效节次（行数收起时轴也收起）
+                        slots: slots.take(sectionCount).toList(),
                         width: timeAxisWidth,
                         rowHeight: rowHeight,
                         activeBands: activeBands,

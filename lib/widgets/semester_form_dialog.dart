@@ -5,7 +5,7 @@ import 'package:intl/intl.dart';
 import '../models/semester.dart';
 import '../providers/providers.dart';
 import '../utils/app_haptics.dart';
-import '../utils/week_calc.dart';
+import '../utils/term_start_date_helper.dart';
 import 'app_dialog.dart';
 import 'semester_start_dialog.dart';
 
@@ -31,10 +31,13 @@ DateTime _clampSemesterDate(DateTime date) {
 Future<({Semester semester, bool startDatePicked})?> showSemesterFormDialog(
   BuildContext context, {
   Semester? initial,
+  // WB_SPEC_270 §2.3：导入新建时不显示总周数行（按检测的课表自动算）
+  bool hideWeeksField = false,
 }) {
   return showDialog<({Semester semester, bool startDatePicked})>(
     context: context,
-    builder: (ctx) => SemesterFormDialog(initial: initial),
+    builder: (ctx) =>
+        SemesterFormDialog(initial: initial, hideWeeksField: hideWeeksField),
   );
 }
 
@@ -103,10 +106,13 @@ DateTime guessNextSemesterStartMonth(DateTime? currentStart, {DateTime? now}) {
 
 /// 学期表单对话框（新建 / 编辑共用）
 class SemesterFormDialog extends ConsumerStatefulWidget {
-  const SemesterFormDialog({this.initial});
+  const SemesterFormDialog({this.initial, this.hideWeeksField = false});
 
   /// 非 null 即编辑模式：回填该学期并在返回时保留 id / isCurrent
   final Semester? initial;
+
+  /// 为 true 时不显示总周数行（WB_SPEC_270 §2.3：导入新建，总周数按检测的课表算）
+  final bool hideWeeksField;
 
   @override
   ConsumerState<SemesterFormDialog> createState() =>
@@ -120,6 +126,13 @@ class SemesterFormDialogState extends ConsumerState<SemesterFormDialog> {
   DateTime? _startDate;
   String? _nameError;
   String? _weeksError;
+
+  /// 用户是否在表单里主动点过日期（日历或快捷芯片；WB_SPEC_270 §2.3）：
+  /// 只预填本季默认值不算主动选过，核对页轻提醒逻辑因此不变。
+  bool _userPickedDate = false;
+
+  /// 新建时两个快捷日期（本季默认 + 另一季默认），仅新建模式有值
+  ({DateTime season, DateTime other})? _seasonPair;
 
   /// 新建时日历的定位日（推测月份的 1 号，WB_SPEC_224 第 3.3 节）。
   ///
@@ -137,11 +150,11 @@ class SemesterFormDialogState extends ConsumerState<SemesterFormDialog> {
     if (initial != null) {
       _nameController.text = initial.name;
       _weeksController.text = '${initial.totalWeeks}';
-      // 库里的开学日期恒为周一；脏数据（未对齐）也在回填时就归一化
-      _startDate = WeekCalc.alignToMonday(initial.startDateParsed);
+      // 开学日期按库里原样回填（名义日期，如 9 月 1 日）；周数计算内部对齐周一
+      _startDate = initial.startDateParsed;
     } else {
-      // 新建（WB_SPEC_224）：总周数跟当前课表走，读不到才回落 20；
-      // 日历定位到推测月份，但表单里不预填任何日期。
+      // 新建（WB_SPEC_224 + 270 §2.3）：总周数跟当前课表走，读不到才回落 20；
+      // 开学日期直接预填本季默认（不再是「本周一」），用户可点芯片或日历改。
       // 本表单是学期管理页 / 导入页 / 主页 ＋ 菜单三处共用，新建默认值同步生效（有意为之）。
       // currentSemesterProvider 可能是 AsyncError（没有当前学期）：用 valueOrNull，
       // 别用 .value——后者在 AsyncError 下会直接抛出
@@ -149,6 +162,9 @@ class SemesterFormDialogState extends ConsumerState<SemesterFormDialog> {
       _weeksController.text =
           '${defaultWeeksForNewSemester(current?.totalWeeks)}';
       _suggestedStart = guessNextSemesterStartMonth(current?.startDateParsed);
+      final pair = TermStartDateHelper.seasonDefaultPair(DateTime.now());
+      _seasonPair = pair;
+      _startDate = pair.season;
     }
   }
 
@@ -173,20 +189,33 @@ class SemesterFormDialogState extends ConsumerState<SemesterFormDialog> {
       helpText: '选择开学日期',
     );
     if (picked == null) return;
-    // 与全局约定一致：开学日期自动对齐到所在周的周一
-    setState(() => _startDate = WeekCalc.alignToMonday(picked));
+    // 开学日期按所选原样存；第 1 周从当周周一开始算（周数计算内部对齐）
+    setState(() {
+      _startDate = picked;
+      _userPickedDate = true;
+    });
   }
 
   Future<void> _submit() async {
     final name = _nameController.text.trim();
-    final weeksText = _weeksController.text.trim();
     // S4-3：校验改走输入框内联 errorText，不再弹底层 SnackBar
     // （文案与 validateSemesterForm 逐字一致）
     final nameErr = name.isEmpty ? '请填写学期名称' : null;
-    final parsedWeeks = int.tryParse(weeksText);
-    final weeksErr = (parsedWeeks == null || parsedWeeks < 1 || parsedWeeks > 30)
-        ? '请输入 1~30 之间的周数'
-        : null;
+    // WB_SPEC_270 §2.3：导入新建时不显示总周数行（按检测的课表自动算），
+    // 这里用回落值占位；其余流程照常校验周数。
+    final int weeks;
+    String? weeksErr;
+    if (widget.hideWeeksField) {
+      weeks = defaultWeeksForNewSemester(
+        ref.read(currentSemesterProvider).valueOrNull?.totalWeeks,
+      );
+    } else {
+      final parsedWeeks = int.tryParse(_weeksController.text.trim());
+      weeksErr = (parsedWeeks == null || parsedWeeks < 1 || parsedWeeks > 30)
+          ? '请输入 1~30 之间的周数'
+          : null;
+      weeks = parsedWeeks ?? 20;
+    }
     if (nameErr != null || weeksErr != null) {
       setState(() {
         _nameError = nameErr;
@@ -194,14 +223,15 @@ class SemesterFormDialogState extends ConsumerState<SemesterFormDialog> {
       });
       return;
     }
-    final weeks = parsedWeeks!;
-    // 默认开学日期：今天对齐到周一（用户没选就给一个合理初值）
-    final start = WeekCalc.alignToMonday(_startDate ?? DateTime.now());
-    // 1.2.1：落库前强制过目确认开学日期（错一位全表周次错位），弹窗内可改。
-    // 编辑模式下只有真的换了日期才弹——只改名/改周数不该反复打扰。
+    // 默认开学日期：本季默认（新建已预填；防御性回落仍走同一口径）
+    final start =
+        _startDate ?? TermStartDateHelper.defaultStartDateFor(DateTime.now());
+    // WB_SPEC_270 §2.3：新建不再弹确认开学日期弹窗（表单里已选过，问两遍多余）；
+    // 编辑只有真的换了日期才弹——只改名/改周数不该反复打扰。
     DateTime confirmed = start;
     final initial = _initial;
-    if (initial == null || DateFormat('yyyy-MM-dd').format(start) != initial.startDate) {
+    if (initial != null &&
+        DateFormat('yyyy-MM-dd').format(start) != initial.startDate) {
       final res = await showSemesterStartConfirmDialog(
         context,
         semesterName: name,
@@ -227,22 +257,39 @@ class SemesterFormDialogState extends ConsumerState<SemesterFormDialog> {
                 startDate: iso,
                 totalWeeks: weeks,
               ),
-        // 新建模式下 _startDate 非 null 即用户在表单里主动点过一天；
+        // WB_SPEC_270 §2.3：新建模式下只有用户点过日历/快捷芯片才算主动选过
+        // （只预填本季默认值不算，核对页轻提醒逻辑因此不变）；
         // 编辑模式下日期由原学期回填，恒为真。
-        // WB_SPEC_268 复审 D-1：提交确认弹窗里改了日期也算主动选过——
-        // confirmed 与表单默认值不同即用户在弹窗里动过日期。
-        startDatePicked: _startDate != null ||
-            iso != DateFormat('yyyy-MM-dd').format(start),
+        startDatePicked: _initial != null ? true : _userPickedDate,
       ),
     );
+  }
+
+  void _selectQuickDate(DateTime date) {
+    AppHaptics.select();
+    setState(() {
+      _startDate = date;
+      _userPickedDate = true;
+    });
+  }
+
+  static const _weekdayNames = ['一', '二', '三', '四', '五', '六', '日'];
+
+  static bool _isSameDay(DateTime? a, DateTime b) =>
+      a != null && a.year == b.year && a.month == b.month && a.day == b.day;
+
+  /// 快捷日期文案：季节 + 日期（如「秋季 2026-09-01」）
+  static String _seasonLabel(DateTime date) {
+    final season = date.month >= 8 ? '秋季' : '春季';
+    return '$season ${DateFormat('yyyy-MM-dd').format(date)}';
   }
 
   @override
   Widget build(BuildContext context) {
     final editing = _initial != null;
     final dateText = _startDate == null
-        ? '默认从本周开始'
-        : '${DateFormat('yyyy-MM-dd').format(_startDate!)}（周一）';
+        ? '未选择'
+        : '${DateFormat('yyyy-MM-dd').format(_startDate!)}（周${_weekdayNames[_startDate!.weekday - 1]}）';
     // WB_SPEC_230 第 4.2 节第 5 类：含表单的弹窗只换外层壳；content 的 Column
     // 外包 SingleChildScrollView，避免小屏软键盘顶起时 autofocus 输入框溢出。
     return AppDialog(
@@ -277,7 +324,7 @@ class SemesterFormDialogState extends ConsumerState<SemesterFormDialog> {
             },
             enableFeedback: false,
           ),
-          // WB_SPEC_224 第 3.4 节：把「自动对齐到周一」这条既有行为说清楚（行为不变）
+          // WB_SPEC_270 补：开学日期按所选保存，第 1 周从当周周一开始算
           // left: 40 对齐上方 ListTile 的 leading 图标缩进（复审优化 1：魔法数留口径说明）
           Padding(
             padding: const EdgeInsets.only(left: 40, bottom: 4),
@@ -292,7 +339,7 @@ class SemesterFormDialogState extends ConsumerState<SemesterFormDialog> {
                 const SizedBox(width: 4),
                 Expanded(
                   child: Text(
-                    '点选任意日期，将自动对齐至当周周一',
+                    '开学日期按所选保存，第 1 周从当周周一开始算',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: Theme.of(context).colorScheme.outline,
                         ),
@@ -301,18 +348,41 @@ class SemesterFormDialogState extends ConsumerState<SemesterFormDialog> {
               ],
             ),
           ),
-          TextField(
-            controller: _weeksController,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-              labelText: '总周数',
-              suffixText: '周',
-              errorText: _weeksError,
+          // WB_SPEC_270 §2.3：新建时开学日期行下方两个快捷日期（本季默认 + 另一季默认）
+          if (!editing && _seasonPair != null) ...[
+            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.only(left: 40),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  _QuickDateChip(
+                    label: _seasonLabel(_seasonPair!.season),
+                    selected: _isSameDay(_startDate, _seasonPair!.season),
+                    onTap: () => _selectQuickDate(_seasonPair!.season),
+                  ),
+                  _QuickDateChip(
+                    label: _seasonLabel(_seasonPair!.other),
+                    selected: _isSameDay(_startDate, _seasonPair!.other),
+                    onTap: () => _selectQuickDate(_seasonPair!.other),
+                  ),
+                ],
+              ),
             ),
-            onChanged: (_) {
-              if (_weeksError != null) setState(() => _weeksError = null);
-            },
-          ),
+          ],
+          if (!widget.hideWeeksField)
+            TextField(
+              controller: _weeksController,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: '总周数',
+                suffixText: '周',
+                errorText: _weeksError,
+              ),
+              onChanged: (_) {
+                if (_weeksError != null) setState(() => _weeksError = null);
+              },
+            ),
           ],
         ),
       ),
@@ -330,6 +400,33 @@ class SemesterFormDialogState extends ConsumerState<SemesterFormDialog> {
           onPressed: _submit,
         ),
       ],
+    );
+  }
+}
+
+/// 新建学期表单的快捷日期芯片（WB_SPEC_270 §2.3）：点一下即选中该日期。
+class _QuickDateChip extends StatelessWidget {
+  const _QuickDateChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => onTap(),
+      selectedColor: scheme.primaryContainer,
+      labelStyle: TextStyle(
+        color: selected ? scheme.onPrimaryContainer : scheme.onSurface,
+      ),
     );
   }
 }

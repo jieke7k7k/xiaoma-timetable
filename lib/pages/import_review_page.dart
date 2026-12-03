@@ -21,7 +21,6 @@ import '../utils/same_name_weeks.dart';
 import '../utils/slot_calibrator.dart';
 import '../utils/term_start_date_helper.dart';
 import '../utils/time_slots_checker.dart';
-import '../utils/week_calc.dart';
 import '../utils/week_infer.dart';
 import '../utils/week_parser.dart';
 import '../widgets/app_dialog.dart';
@@ -73,6 +72,14 @@ enum _ScheduleChoice { useFile, keepGlobal }
 /// 目标学期由导入页显式传入（[targetSemester]），页头横幅明示去向；
 /// 点击「确认导入」先用 [ImportPlanner] 全量预检冲突——有冲突进批量清单页
 /// 统一决策（1.2.0 起取代逐条弹窗），无冲突直接按计划写入数据库。
+/// 同名周数弹窗里的周次文案（WB_SPEC_270 §2.2）：真实周次分段，与核对页卡片同一口径
+/// （`WeekParser.toText`）；此前只显示最小–最大，「1-15、1-15」看着相同实则不同。
+/// 顶层纯函数，供测试直接断言。
+String formatInconsistentWeeks(List<int> weeks) {
+  if (weeks.isEmpty) return '';
+  return WeekParser.toText(weeks, 0);
+}
+
 class ImportReviewPage extends ConsumerStatefulWidget {
   const ImportReviewPage({
     super.key,
@@ -109,7 +116,7 @@ class ImportReviewPage extends ConsumerStatefulWidget {
   /// §8 来源 3：OCR 图片识别出的作息
   final List<TimeSlot>? ocrTimeSlots;
 
-  /// WB_SPEC_268：开学日期（第 1 周周一）——web 流由选校器透传目标学期已存日期；
+  /// WB_SPEC_268：开学日期（名义开学日，如 9 月 1 日；第 1 周从当周周一开始算）——web 流由选校器透传目标学期已存日期；
   /// 其它来源为 null，内联展示回落到 target.startDateParsed。
   final DateTime? confirmedStartDate;
 
@@ -136,6 +143,8 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
   /// 当前内联展示的开学日期：初值 = 确认过的日期（web 流）或目标学期已存日期；
   /// 用户点「修改」或采纳提示条后更新，点「确认导入」时以它为准写库。
   late DateTime _startDate;
+
+  static const _weekdayNames = ['一', '二', '三', '四', '五', '六', '日'];
   /// 用户已对周数不一致提示条点过「保持不变」：不再追问，直到日期被改动。
   bool _startDateHintDismissed = false;
   /// WB_SPEC_268 复审 D-2：用户在核对页手动改过日期后，轻提醒不再显示
@@ -175,11 +184,9 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
   void initState() {
     super.initState();
     _drafts = List.of(widget.drafts);
-    // WB_SPEC_268 复审 D-4：初值归一化到周一——历史脏数据（未对齐）不进 UI，
-    // 否则行内「（周一）」文案会与实际星期矛盾。
-    _startDate = WeekCalc.alignToMonday(
-      widget.confirmedStartDate ?? widget.targetSemester.startDateParsed,
-    );
+    // WB_SPEC_270 补：初值按原样回填（名义日期不强制对齐周一；周数计算内部对齐）。
+    _startDate =
+        widget.confirmedStartDate ?? widget.targetSemester.startDateParsed;
     // 存下预演 Future 供 _importAll 开头 await（复审 Bug 1 的门禁）；
     // 存字段即是处理，不用再包 unawaited（复审优化 3 顺带解决）。
     _schedulePreviewFuture = _prepareSchedulePreview();
@@ -601,6 +608,11 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
           );
         },
       );
+      // WB_SPEC_270 §2.5：作息一致也同步一次带子（按同一份作息推算校正；
+      // 无明显空档时 _applyBreakBands 不动，与 _applyTimeSlotDiff 同一口径）。
+      if (compare.breakBands.hasLunch || compare.breakBands.hasDinner) {
+        await _applyBreakBands(compare.breakBands);
+      }
       return goEdit ?? false;
     }
 
@@ -814,7 +826,9 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
             .where((id) =>
                 byId[id] != null && weeksListEquals(byId[id]!.weeks, w))
             .length;
-        parts.add(count > 1 ? '${_formatWeeks(w)}周 ×$count' : '${_formatWeeks(w)}周');
+        parts.add(count > 1
+            ? '${formatInconsistentWeeks(w)}周 ×$count'
+            : '${formatInconsistentWeeks(w)}周');
       }
       lines.add('${g.name}：${parts.join('、')}');
     }
@@ -866,20 +880,12 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     }
   }
 
-  /// 把 weeks 列表格式化为「最小–最大周」或单个数
-  String _formatWeeks(List<int> weeks) {
-    if (weeks.isEmpty) return '';
-    final sorted = List<int>.from(weeks)..sort();
-    final min = sorted.first;
-    final max = sorted.last;
-    return min == max ? '$min' : '$min–$max';
-  }
 
   String get _startDateIso =>
       '${_startDate.year}-${_startDate.month.toString().padLeft(2, '0')}-${_startDate.day.toString().padLeft(2, '0')}';
 
   /// WB_SPEC_268：点「修改」改开学日期。范围与新建学期表单同一口径
-  /// （2020–2035），选后自动对齐到所在周周一；改了日期就重新参与周数比对。
+  /// （2020–2035），选后按所选保存；改了日期就重新参与周数比对。
   Future<void> _pickStartDate() async {
     final picked = await showDatePicker(
       context: context,
@@ -894,7 +900,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     );
     if (picked == null || !mounted) return;
     setState(() {
-      _startDate = WeekCalc.alignToMonday(picked);
+      _startDate = picked;
       // 日期改了：之前「保持不变」的表态作废，重新比对
       _startDateHintDismissed = false;
       // WB_SPEC_268 复审 D-2：手动改过日期，轻提醒不再显示。
@@ -945,7 +951,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      '开学日期：$_startDateIso（周一）',
+                      '开学日期：$_startDateIso（周${_weekdayNames[_startDate.weekday - 1]}）',
                       style: const TextStyle(fontSize: 13),
                     ),
                   ),
@@ -1025,7 +1031,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
                 const SizedBox(width: 6),
                 const Expanded(
                   child: Text(
-                    '新建学期时未选开学日期，当前按本周周一填写，请核对。',
+                    '新建学期时未选开学日期，当前按本季默认填写，请核对。',
                     style: TextStyle(fontSize: 13),
                   ),
                 ),

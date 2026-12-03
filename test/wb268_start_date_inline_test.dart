@@ -306,7 +306,7 @@ void main() {
       await tester.pump(const Duration(seconds: 11));
     });
 
-    testWidgets('点修改：选周三对齐到当周周一，确认导入后写库（复审 T-1）',
+    testWidgets('点修改：选周三按所选保存，确认导入后写库（270 补：不再对齐周一）',
         (tester) async {
       await pumpReview(
         tester,
@@ -316,20 +316,20 @@ void main() {
 
       await tester.tap(find.byKey(const Key('import-start-date-row')));
       await waitForText(tester, '选择第 1 周开学日期');
-      // 日历停在 2026 年 8 月；19 号是周三，删掉周一对齐就断言失败
+      // 日历停在 2026 年 8 月；19 号是周三，按所选原样存（第 1 周仍从当周周一算）
       expect(find.text('19'), findsOneWidget);
       await tester.tap(find.text('19'));
       await tester.pump();
       await tester.tap(find.text('确定'));
       await tester.pump();
 
-      expect(find.text('开学日期：2026-08-17（周一）'), findsOneWidget);
+      expect(find.text('开学日期：2026-08-19（周三）'), findsOneWidget);
 
       await confirmImportThroughDialogs(tester);
       final current = await tester.runAsync(
         () => Dao.instance.getCurrentSemester(),
       );
-      expect(current?.startDate, '2026-08-17');
+      expect(current?.startDate, '2026-08-19');
     });
 
     testWidgets('confirmedStartDate 为空：回落到目标学期已存日期（复审 T-1）',
@@ -363,7 +363,7 @@ void main() {
       await tester.tap(find.text('确定'));
       await tester.pump();
 
-      expect(find.text('开学日期：2026-08-17（周一）'), findsOneWidget);
+      expect(find.text('开学日期：2026-08-19（周三）'), findsOneWidget);
       expect(
         find.byKey(const Key('import-start-date-prompt')),
         findsNothing,

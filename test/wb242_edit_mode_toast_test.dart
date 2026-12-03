@@ -221,7 +221,12 @@ void main() {
 
   group('WB_SPEC_242 选区框把手与拖动热区', () {
     testWidgets('长按空白格出选区框，底部有把手', (tester) async {
-      await pumpWeekView(tester, list: [course(name: '普通课程', day: 1, start: 1, end: 2)]);
+      // WB_SPEC_270：行数按最晚有课节次收起，只有一门 1–2 节课时第 3 节行不存在；
+      // 补一门 11–12 节的课把网格撑到 12 行，长按目标（周二第 3 节）才存在。
+      await pumpWeekView(tester, list: [
+        course(name: '普通课程', day: 1, start: 1, end: 2),
+        course(name: '晚课', day: 3, start: 11, end: 12),
+      ]);
       await enterEditMode(tester);
       // 先等飘窗自动消失，避免它挡住长按点。
       await tester.pump(const Duration(milliseconds: 3500));

@@ -32,7 +32,6 @@ import '../utils/morandi_palette.dart';
 import '../utils/override_effect.dart';
 import '../utils/slot_layout.dart';
 import '../utils/term_start_date_helper.dart';
-import '../utils/week_calc.dart';
 import '../widgets/app_dialog.dart';
 import '../widgets/course_card.dart';
 import '../widgets/empty_state.dart';
@@ -192,7 +191,8 @@ class SemesterSettingsPage extends ConsumerWidget {
       helpText: '选择开学日期',
     );
     if (picked == null) return;
-    final aligned = WeekCalc.alignToMonday(picked);
+    // 开学日期按所选原样存；第 1 周从当周周一开始算（周数计算内部对齐）
+    final pickedDate = DateTime(picked.year, picked.month, picked.day);
     final old = ref.read(currentSemesterProvider).value;
     if (old == null) return;
     try {
@@ -200,7 +200,7 @@ class SemesterSettingsPage extends ConsumerWidget {
       // → 刷列表 → 浏览周钳制 → 提醒重排 / 常驻通知 / 小部件三联动，
       // 与管理页改同一门数据走同一条路，口径不再分叉
       await ref.read(semestersProvider.notifier).updateSemester(
-            old.copyWith(startDate: DateFormat('yyyy-MM-dd').format(aligned)),
+            old.copyWith(startDate: DateFormat('yyyy-MM-dd').format(pickedDate)),
           );
       if (context.mounted) {
         ScaffoldMessenger.of(context)

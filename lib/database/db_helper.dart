@@ -324,7 +324,7 @@ class DbHelper {
 
     // 2.1.3：v4 的两张表已整体移除，新装用户直接建成没有它们的样子。
 
-    // 首次启动：创建默认学期（按当前日期动态推算开学周一）和默认节次时间（B20②）
+    // 首次启动：创建默认学期（按当前日期动态推算名义开学日 9.1/3.1，存本身）和默认节次时间（B20②）
     final defaultStart = TermStartDateHelper.defaultStartDateFor(DateTime.now());
     final startDateIso =
         '${defaultStart.year}-${defaultStart.month.toString().padLeft(2, '0')}-${defaultStart.day.toString().padLeft(2, '0')}';

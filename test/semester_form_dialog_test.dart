@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xiaoma_timetable/models/semester.dart';
 import 'package:xiaoma_timetable/providers/providers.dart';
-import 'package:xiaoma_timetable/utils/week_calc.dart';
+import 'package:xiaoma_timetable/utils/term_start_date_helper.dart';
 import 'package:xiaoma_timetable/widgets/semester_form_dialog.dart';
 
 /// 学期表单测试
@@ -111,7 +111,7 @@ void main() {
     });
   });
 
-  group('新建模式 startDatePicked（WB_SPEC_268）', () {
+  group('新建模式 startDatePicked（WB_SPEC_268 → 270）', () {
     const current = Semester(
       id: 7,
       name: '大三上学期',
@@ -146,7 +146,7 @@ void main() {
       );
     }
 
-    testWidgets('不选日期提交：startDatePicked 为 false，日期按今天对齐周一',
+    testWidgets('不选日期提交：startDatePicked 为 false，日期为本季默认，不再弹确认框（270）',
         (tester) async {
       ({Semester semester, bool startDatePicked})? result;
       await pumpNewForm(tester, onResult: (r) => result = r);
@@ -157,58 +157,22 @@ void main() {
       await tester.tap(find.text('创建'));
       await tester.pumpAndSettle();
 
-      expect(find.text('确认开学日期'), findsOneWidget);
-      await tester.tap(find.text('确认无误'));
-      await tester.pumpAndSettle();
+      // 270：新建提交不再弹「确认开学日期」弹窗，直接返回
+      expect(find.text('确认开学日期'), findsNothing);
 
       expect(result, isNotNull);
       expect(result!.startDatePicked, isFalse);
       expect(
         result!.semester.startDateParsed,
-        WeekCalc.alignToMonday(DateTime.now()),
+        TermStartDateHelper.defaultStartDateFor(DateTime.now()),
       );
     });
 
-    testWidgets('表单未选日期、提交确认弹窗里改了日期：startDatePicked 为真（复审 D-1）',
-        (tester) async {
-      ({Semester semester, bool startDatePicked})? result;
-      await pumpNewForm(tester, onResult: (r) => result = r);
+    // WB_SPEC_270：新建提交时的「确认开学日期」弹窗已删除，
+    // 268 复审 D-1（弹窗里改日期算主动选过）的机制随之消失，本用例删除；
+    // 等价覆盖在 wb270_semester_form_test.dart（点快捷芯片/日历即记为已选）。
 
-      await tester.tap(find.text('打开表单'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, '大三下学期');
-      await tester.tap(find.text('创建'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('确认开学日期'), findsOneWidget);
-      // 弹窗里改日期：日历停在今天所在周的周一那月。N-1：日期不能写死——
-      // 跨周后日历翻月，写死的 2026-11-09 会挂；改按当天动态算。
-      final base = WeekCalc.alignToMonday(DateTime.now());
-      final pickedDay = base.day == 15 ? 10 : 15;
-      final expected =
-          WeekCalc.alignToMonday(DateTime(base.year, base.month, pickedDay));
-      final expectedLabel =
-          '${expected.year}年${expected.month}月${expected.day}日';
-      final expectedIso =
-          '${expected.year}-${expected.month.toString().padLeft(2, '0')}-${expected.day.toString().padLeft(2, '0')}';
-      await tester.tap(find.text('改日期'));
-      await tester.pumpAndSettle();
-      expect(find.text('$pickedDay'), findsOneWidget);
-      await tester.tap(find.text('$pickedDay'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('确定'));
-      await tester.pumpAndSettle();
-      // 所点日期对齐到当周周一
-      expect(find.text(expectedLabel), findsOneWidget);
-      await tester.tap(find.text('确认无误'));
-      await tester.pumpAndSettle();
-
-      expect(result, isNotNull);
-      expect(result!.startDatePicked, isTrue);
-      expect(result!.semester.startDate, expectedIso);
-    });
-
-    testWidgets('点选一天提交：startDatePicked 为真，日期为所选那周的周一',
+    testWidgets('点选一天提交：startDatePicked 为真，日期为所选那天本身',
         (tester) async {
       ({Semester semester, bool startDatePicked})? result;
       await pumpNewForm(tester, onResult: (r) => result = r);
@@ -217,25 +181,31 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, '大三下学期');
 
-      // 日历停在推测月（当前学期秋季开学 → 2027 年 3 月），点 15 号（周一）
+      // 270 补：日历打开在预填的本季默认月，点 15 号，按所选那天本身存
       await tester.tap(find.text('开学日期'));
       await tester.pumpAndSettle();
+      final season =
+          TermStartDateHelper.seasonDefaultPair(DateTime.now()).season;
+      final picked = DateTime(season.year, season.month, 15);
+      final pickedIso =
+          '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+      final weekdayCn =
+          ['一', '二', '三', '四', '五', '六', '日'][picked.weekday - 1];
       expect(find.text('15'), findsOneWidget);
       await tester.tap(find.text('15'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('确定'));
       await tester.pumpAndSettle();
-      expect(find.text('2027-03-15（周一）'), findsOneWidget);
+      expect(find.text('$pickedIso（周$weekdayCn）'), findsOneWidget);
 
       await tester.tap(find.text('创建'));
       await tester.pumpAndSettle();
-      expect(find.text('确认开学日期'), findsOneWidget);
-      await tester.tap(find.text('确认无误'));
-      await tester.pumpAndSettle();
+      // 270：新建提交不再弹确认框，直接返回
+      expect(find.text('确认开学日期'), findsNothing);
 
       expect(result, isNotNull);
       expect(result!.startDatePicked, isTrue);
-      expect(result!.semester.startDate, '2027-03-15');
+      expect(result!.semester.startDate, pickedIso);
     });
   });
 }

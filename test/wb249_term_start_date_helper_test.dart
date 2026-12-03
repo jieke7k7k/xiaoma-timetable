@@ -26,24 +26,24 @@ void main() {
   });
 
   group('defaultStartDateFor', () {
-    test('2026-11-22（秋季）→ 9 月 1 日那周周一 2026-08-31', () {
+    test('2026-11-22（秋季）→ 9 月 1 日本身 2026-09-01（周二，存本身）', () {
       expect(
         TermStartDateHelper.defaultStartDateFor(DateTime(2026, 11, 22)),
-        DateTime(2026, 8, 31),
+        DateTime(2026, 9, 1),
       );
     });
 
-    test('2026-03-15（春季）→ 3 月 1 日那周周一 2026-02-23', () {
+    test('2026-03-15（春季）→ 3 月 1 日本身 2026-03-01（周日，存本身）', () {
       expect(
         TermStartDateHelper.defaultStartDateFor(DateTime(2026, 3, 15)),
-        DateTime(2026, 2, 23),
+        DateTime(2026, 3, 1),
       );
     });
 
-    test('2027-01-15（次年 1 月归秋季）→ 上年 9 月 1 日那周周一', () {
+    test('2027-01-15（次年 1 月归秋季）→ 上年 9 月 1 日本身', () {
       expect(
         TermStartDateHelper.defaultStartDateFor(DateTime(2027, 1, 15)),
-        DateTime(2026, 8, 31),
+        DateTime(2026, 9, 1),
       );
     });
   });

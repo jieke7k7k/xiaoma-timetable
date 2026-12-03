@@ -6,8 +6,8 @@ import 'app_dialog.dart';
 /// 开学日期确认弹窗（1.2.1）
 ///
 /// 开学日期错一位，全表周次全错。新学期创建与课程导入两个入口共用：
-/// 大字展示开学日期与第 1 周范围，「改日期」在弹窗内换日期（自动对齐周一），
-/// 「确认无误」返回最终日期，用户取消返回 null。
+/// 大字展示开学日期与第 1 周范围，「改日期」在弹窗内换日期（按所选保存，
+/// 第 1 周范围按当周周一算），「确认无误」返回最终日期，用户取消返回 null。
 /// 调用方负责把返回的日期落库/用于建学期。
 Future<DateTime?> showSemesterStartConfirmDialog(
   BuildContext context, {
@@ -58,18 +58,19 @@ class _StartConfirmDialogState extends State<_StartConfirmDialog> {
       initialDate: TermStartDateHelper.clampDate(_date, _minDate, _maxDate),
       firstDate: _minDate,
       lastDate: _maxDate,
-      helpText: '选择开学日期（自动对齐到周一）',
+      helpText: '选择开学日期',
     );
     if (picked == null) return;
-    // 与全 App 口径一致：开学日对齐到所在周的周一
-    final monday = picked.subtract(Duration(days: picked.weekday - 1));
-    setState(() => _date = DateTime(monday.year, monday.month, monday.day));
+    // 开学日期按所选原样存；第 1 周范围另按当周周一算（见 build）
+    setState(() => _date = DateTime(picked.year, picked.month, picked.day));
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final weekEnd = _date.add(const Duration(days: 6));
+    // 第 1 周范围按当周周一算（开学日本身可以是周二，如 9 月 1 日）
+    final weekMonday = _date.subtract(Duration(days: _date.weekday - 1));
+    final weekEnd = weekMonday.add(const Duration(days: 6));
     // WB_SPEC_230 第 4.2 节第 5 类：只换外层壳（标题/正文/按钮文案一字不动）
     return AppDialog(
       title: '确认开学日期',
@@ -87,7 +88,7 @@ class _StartConfirmDialogState extends State<_StartConfirmDialog> {
           const SizedBox(height: 4),
           Text(
             '星期${_weekdayNames[_date.weekday - 1]}开学 · '
-            '第 1 周：${_fmtShort(_date)} – ${_fmtShort(weekEnd)} · '
+            '第 1 周：${_fmtShort(weekMonday)} – ${_fmtShort(weekEnd)} · '
             '全学期共 ${widget.totalWeeks} 周',
             style: const TextStyle(fontSize: 13),
           ),

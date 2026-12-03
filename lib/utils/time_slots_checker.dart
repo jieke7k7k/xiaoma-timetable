@@ -1,3 +1,4 @@
+import '../models/course.dart';
 import '../models/school_entry.dart';
 import '../models/time_slot.dart';
 
@@ -290,6 +291,22 @@ class TimeSlotsChecker {
       mergedSlots: merged,
       breakBands: breakBands,
     );
+  }
+
+  /// 周视图/导出图实际渲染的节次数（WB_SPEC_270 §2.1）：按当前学期所有课程的
+  /// 最晚结束节次收起尾部空行；无课程时沿用全部作息；结果钳在 [1, slots.length]。
+  static int effectiveSectionCount({
+    required List<TimeSlot> slots,
+    required List<Course> courses,
+  }) {
+    if (slots.isEmpty) return 0;
+    var maxEnd = 0;
+    for (final c in courses) {
+      if (c.endSection > maxEnd) maxEnd = c.endSection;
+    }
+    if (maxEnd <= 0) return slots.length;
+    if (maxEnd > slots.length) return slots.length;
+    return maxEnd;
   }
 
   /// §8 午间/晚间带子推算：
