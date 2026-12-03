@@ -25,7 +25,7 @@ import java.util.concurrent.Executors
  * → 按下一个边界点排下一个闹钟 → 结束。全程不启动 Flutter Engine、不拉起 Activity，
  * 因此小米 HyperOS 的耗电统计不会再把这个 App 标成「后台高耗电」。
  *
- * 通知身份与退役前一字不变：渠道 ongoing_course_channel（「今日课程」，IMPORTANCE_LOW）、
+ * 通知身份与退役前一字不变：渠道 ongoing_course_channel_v2（「今日课程」，IMPORTANCE_DEFAULT）、
  * 通知 id 1001、纯白日历剪影小图标、点按回主页、InboxStyle 可折叠、setOngoing(true)
  * 不能滑掉、setOnlyAlertOnce + setSilent 不打扰。
  */
@@ -73,7 +73,10 @@ class OngoingCourseReceiver : BroadcastReceiver() {
         }
 
         /** 渠道 / 通知身份：与退役前的 Service 完全一致，两个通道（Dart / 原生）互相覆盖 */
-        const val CHANNEL_ID = "ongoing_course_channel"
+        const val CHANNEL_ID = "ongoing_course_channel_v2"
+
+        /** 旧渠道 ID（WB_SPEC_267 迁移用）：用户关掉它时，原生闹钟绝不建 v2 渠道复活通知 */
+        const val LEGACY_CHANNEL_ID = "ongoing_course_channel"
         const val CHANNEL_NAME = "今日课程"
         const val CHANNEL_DESC = "今日剩余 / 明日课程常驻通知"
         const val NOTIFICATION_ID = 1001
@@ -101,6 +104,14 @@ class OngoingCourseReceiver : BroadcastReceiver() {
          * 不可恢复读取失败 / 开关关 / 无学期时：notify=true 撤通知并停链，notify=false 只停链。
          */
         private fun refreshAndReschedule(context: Context, notify: Boolean) {
+            // WB_SPEC_267：用户在系统设置里关掉了旧渠道时，绝不建 v2 渠道、不发通知；
+            // 否则升级后尚未打开 App 时后台闹钟会抢先复活通知。直接停链，等用户重开
+            // 旧渠道（下次打开 App 走迁移）或在 App 内重开开关后再恢复。
+            if (isLegacyChannelDisabled(context)) {
+                if (notify) cancelNotification(context)
+                cancelScheduled(context)
+                return
+            }
             val snapshot = when (val result = OngoingDbReader.readResult(context)) {
                 OngoingDbReader.ReadResult.TransientLocked -> {
                     Log.w(TAG, "数据库短暂被锁，保留当前通知并在 ${LOCK_RETRY_DELAY_MILLIS / 1000} 秒后重试")
@@ -278,17 +289,31 @@ class OngoingCourseReceiver : BroadcastReceiver() {
                 flags or PendingIntent.FLAG_IMMUTABLE,
             )
 
-        /** 「今日课程」低重要性渠道（Android 8+）；与 Dart 侧 _ensureOngoingCourseChannel 同名同参 */
+        /**
+         * 旧渠道是否被用户在系统设置里关掉了（WB_SPEC_267 防复活）：
+         * 渠道存在且重要性为 NONE 即关掉了；渠道不存在（新装 / 已迁移删掉）即没关。
+         */
+        private fun isLegacyChannelDisabled(context: Context): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+            val manager =
+                context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return false
+            val legacy = manager.getNotificationChannel(LEGACY_CHANNEL_ID) ?: return false
+            return legacy.importance == NotificationManager.IMPORTANCE_NONE
+        }
+
+        /** 「今日课程」默认重要性渠道（Android 8+）；与 Dart 侧 _ensureOngoingCourseChannel 同名同参 */
         private fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_LOW,
+                NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
                 description = CHANNEL_DESC
                 setShowBadge(false)
                 enableVibration(false)
+                setSound(null, null)
             }
             val manager =
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
