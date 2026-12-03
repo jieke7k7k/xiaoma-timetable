@@ -1,3 +1,4 @@
+import '../models/school_entry.dart';
 import '../models/time_slot.dart';
 
 /// 午间/晚间分隔带推算结果
@@ -70,6 +71,36 @@ class TimeSlotsChecker {
   static final RegExp _bareSectionReg = RegExp(r'^\s*第?\s*(\d{1,2})\s*节?\s*$');
   static final RegExp _bareRangeReg =
       RegExp(r'^\s*(\d{1,2})\s*[-~–—]\s*(\d{1,2})\s*$');
+
+  /// S4：45 分钟通用默认作息（12 节，WB_SPEC_266 §5）：
+  /// 上午 5 节、下午 4 节、晚上 3 节，每节 45 分钟。
+  /// 学校预设也拿不到时的兜底，走作息确认弹窗让用户改，不静默沿用旧作息。
+  static const generic45MinSlots = <TimeSlot>[
+    TimeSlot(section: 1, startTime: '08:00', endTime: '08:45'),
+    TimeSlot(section: 2, startTime: '08:50', endTime: '09:35'),
+    TimeSlot(section: 3, startTime: '09:50', endTime: '10:35'),
+    TimeSlot(section: 4, startTime: '10:40', endTime: '11:25'),
+    TimeSlot(section: 5, startTime: '11:30', endTime: '12:15'),
+    TimeSlot(section: 6, startTime: '13:30', endTime: '14:15'),
+    TimeSlot(section: 7, startTime: '14:20', endTime: '15:05'),
+    TimeSlot(section: 8, startTime: '15:15', endTime: '16:00'),
+    TimeSlot(section: 9, startTime: '16:10', endTime: '16:55'),
+    TimeSlot(section: 10, startTime: '18:00', endTime: '18:45'),
+    TimeSlot(section: 11, startTime: '18:50', endTime: '19:35'),
+    TimeSlot(section: 12, startTime: '19:45', endTime: '20:30'),
+  ];
+
+  /// S5：选校器里挑到的学校的作息——有预设用预设，无预设用 45 分钟通用默认。
+  /// 调用方用 [hadPreset] 判断要不要先跟用户明说「该校没有预设」。
+  static ({List<TimeSlot> slots, bool hadPreset}) resolvePickedSchoolSlots(
+    SchoolEntry school,
+  ) {
+    final preset = school.timeSlots;
+    if (preset != null && preset.isNotEmpty) {
+      return (slots: preset, hadPreset: true);
+    }
+    return (slots: generic45MinSlots, hadPreset: false);
+  }
 
   /// 按优先级选择第一份非空作息来源：
   /// 1. 教务网页节次栏直接读到的时间

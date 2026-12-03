@@ -1,6 +1,7 @@
 import '../models/course.dart';
 import '../models/time_slot.dart';
 import 'morandi_palette.dart';
+import 'schedule_detail_parser.dart';
 import 'term_start_date_helper.dart';
 import 'time_slots_checker.dart';
 import 'week_parser.dart';
@@ -102,10 +103,6 @@ class WebScheduleParser {
     r'[（(]?\s*(\d+)\s*[-~–—]\s*(\d+)\s*节\s*[)）]?',
   );
   static final _sectionSingleRe = RegExp(r'第\s*(\d+)\s*节');
-  static final _teacherRe = RegExp(
-    r'([\u4e00-\u9fa5]{2,4})\s*(?:[（(][^）)]*[)）])?\s*$',
-  );
-
   static WebScheduleResult parse(
     Map<String, dynamic> payload, {
     required int semesterId,
@@ -314,6 +311,14 @@ class WebScheduleParser {
           pendingFields.clear();
           blocks.add(cur!);
           cur = _Block(name)..details.add(line);
+        } else if (cur != null &&
+            cur!.hasDetail &&
+            pendingFields.isEmpty &&
+            _looksLikeNewEntry(line)) {
+          // W2：一格多条详情（同一门课换教师/换周次）：新详情独立成块，
+          // 课名继承；裸周次延续行（`9-16周`）仍并进当前块。
+          blocks.add(cur!);
+          cur = _Block(cur!.name)..details.add(line);
         } else {
           cur ??= _Block('');
           cur!.details.add(line);
@@ -333,6 +338,15 @@ class WebScheduleParser {
     }
     flush();
     return blocks;
+  }
+
+  /// W2：一格里的后一条详情行是否像一条新排课（独立成块）。
+  /// 新排课会重述节次，或带「/ 分隔的键:值」字段；裸周次延续行不是。
+  static bool _looksLikeNewEntry(String line) {
+    if (_sectionRe.hasMatch(line)) return true;
+    final segments = line.split(RegExp(r'[/;；]'));
+    return segments.length >= 2 &&
+        segments.any((seg) => seg.contains(':') || seg.contains('：'));
   }
 
   static Course? _blockToCourse(
@@ -395,44 +409,32 @@ class WebScheduleParser {
     }
     if (weeks.isEmpty) return null;
 
-    // 课名：清掉尾部符号与课程代码
-    var name = b.name
-        .replaceAll(RegExp(r'[▲△☆★⊙◎○●◆■□※\s]+$'), '')
-        .replaceAll(RegExp(r'[-—]\d{4,}$'), '')
-        .trim();
+    // W3：课名清理走 ScheduleDetailParser（去【调】等行首标记与行尾符号）。
+    var name = ScheduleDetailParser.cleanCourseName(b.name);
     if (name.isEmpty) {
       // 课名可能和详情挤在同一行：取详情行里周次之前的部分兜底
       final head = detailText.split(_weekRangeRe).first;
-      name = head
-          .replaceAll(_sectionRe, '')
-          .replaceAll(RegExp(r'[▲△☆★⊙◎○●◆■□※\s]+$'), '')
-          .trim();
+      name = ScheduleDetailParser.cleanCourseName(
+        head.replaceAll(_sectionRe, ''),
+      );
     }
     if (name.isEmpty) return null;
 
-    // 地点/教师：详情行周次之后的残余 + 独立字段行
-    final restParts = <String>[];
-    final after = detailText.split(_weekRangeRe).skip(1).join(' ');
-    final afterClean = after
-        .replaceAll(_sectionRe, '')
-        .replaceAll(RegExp(r'[（(]?(?:单|双)[)）]?'), '')
-        .trim();
-    if (afterClean.isNotEmpty) restParts.add(afterClean);
-    restParts.addAll(b.fields);
-    var rest = restParts.join(' ').trim();
-
+    // W1：地点/教师走 ScheduleDetailParser。详情行逐行解析再合并
+    // （多行详情各有各的场地/教师，拼成一行会丢掉周次之后的部分）；
+    // 字段行用 `/` 拼接（多行「校区:/场地:」各成一段，空格拼接会把
+    // 后一行吞进校区段丢掉）；键值串里的教学班/学时/学分等整段丢掉，
+    // 不进地点栏。
+    String? classroom;
     String? teacher;
-    final tm = _teacherRe.firstMatch(rest);
-    if (tm != null && rest.length > tm.group(1)!.length) {
-      final candidate = tm.group(1)!;
-      // 地点类词尾不是人名（如「音乐教室」「化学实验室」）
-      const placeTails = ['教室', '实验室', '机房', '操场', '体育馆', '报告厅'];
-      if (!placeTails.any(candidate.endsWith)) {
-        teacher = candidate;
-        rest = rest.substring(0, tm.start).trim();
-      }
+    for (final d in b.details) {
+      final parsed = ScheduleDetailParser.parseDetail(d);
+      classroom ??= parsed.classroom;
+      teacher ??= parsed.teacher;
     }
-    final classroom = rest.isEmpty ? null : rest;
+    final fromFields = ScheduleDetailParser.parseDetail(b.fields.join('/'));
+    classroom ??= fromFields.classroom;
+    teacher ??= fromFields.teacher;
 
     return Course(
       semesterId: semesterId,
