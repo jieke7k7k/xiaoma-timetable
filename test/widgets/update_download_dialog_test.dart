@@ -14,16 +14,27 @@ class _FakeDownloadService extends ApkDownloadService {
   int installCalls = 0;
   int openSettingsCalls = 0;
 
+  List<String> lastFallbackUrls = const <String>[];
+
   @override
   Future<File> downloadApk({
     required String url,
+    List<String> fallbackUrls = const <String>[],
     required String version,
     required void Function(ApkDownloadProgress progress) onProgress,
+    void Function(int sourceIndex, int totalSources)? onSourceChange,
     ApkDownloadCancelToken? cancelToken,
-    Duration connectionTimeout = const Duration(seconds: 20),
-    Duration idleTimeout = const Duration(seconds: 30),
+    Duration connectionTimeout = const Duration(seconds: 10),
+    Duration idleTimeout = const Duration(seconds: 15),
+    Duration fallbackConnectionTimeout = const Duration(seconds: 20),
+    Duration fallbackIdleTimeout = const Duration(seconds: 30),
   }) {
     downloadCalls++;
+    lastFallbackUrls = fallbackUrls;
+    // WB_SPEC_262：有备用地址时模拟主源失败切备用源，触发一次切源回调
+    if (fallbackUrls.isNotEmpty) {
+      onSourceChange?.call(1, 2);
+    }
     final completer = Completer<File>();
     downloadCompleters.add(completer);
     return completer.future;
@@ -66,6 +77,7 @@ void main() {
     Future<void> pumpDialog(
       WidgetTester tester, {
       required _FakeDownloadService service,
+      String? fallbackDownloadUrl,
     }) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -73,6 +85,7 @@ void main() {
             body: UpdateDownloadDialog(
               version: '2.11.0',
               downloadUrl: 'https://example.com/x.apk',
+              fallbackDownloadUrl: fallbackDownloadUrl,
               downloadService: service,
             ),
           ),
@@ -123,6 +136,67 @@ void main() {
 
       expect(service.installCalls, 1);
       expect(find.text('安装包已就绪，请在系统弹窗中确认安装。'), findsOneWidget);
+    });
+
+    testWidgets('WB_SPEC_262：切到备用线路时显示「主线路不可用，正在尝试备用线路…」',
+        (tester) async {
+      final tempDir = await makeTempDir(tester, 'dlg_fallback');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+      final service = _FakeDownloadService();
+      await pumpDialog(
+        tester,
+        service: service,
+        fallbackDownloadUrl: 'https://gitee.example.com/x.apk',
+      );
+
+      await tester.tap(find.text('去下载'));
+      await tester.pump();
+
+      expect(service.downloadCalls, 1);
+      expect(
+        service.lastFallbackUrls,
+        ['https://gitee.example.com/x.apk'],
+      );
+      expect(find.text('主线路不可用，正在尝试备用线路…'), findsOneWidget);
+      // 收尾：放行下载，避免挂起的 Future 影响后续测试
+      service.downloadCompleters[0].complete(await fakeApk(tester, tempDir));
+      await tester.pump();
+    });
+
+    testWidgets('WB_SPEC_262：全部失败展示错误、隐藏备用线路提示，点重试重走主→备',
+        (tester) async {
+      final tempDir = await makeTempDir(tester, 'dlg_allfail');
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+      final service = _FakeDownloadService();
+      await pumpDialog(
+        tester,
+        service: service,
+        fallbackDownloadUrl: 'https://gitee.example.com/x.apk',
+      );
+
+      await tester.tap(find.text('去下载'));
+      await tester.pump();
+      // 下载中：备用线路提示可见。
+      expect(find.text('主线路不可用，正在尝试备用线路…'), findsOneWidget);
+
+      // 全部失败：fake 的下载 Future 报错。
+      service.downloadCompleters[0].completeError(
+        const ApkDownloadException('下载失败，请稍后重试'),
+      );
+      await tester.pump();
+
+      expect(find.text('下载失败，请稍后重试'), findsOneWidget);
+      expect(find.text('主线路不可用，正在尝试备用线路…'), findsNothing);
+      expect(find.text('重试'), findsOneWidget);
+
+      // 点重试：重新发起下载（主→备重走），提示再次出现。
+      await tester.tap(find.text('重试'));
+      await tester.pump();
+      expect(service.downloadCalls, 2);
+      expect(find.text('主线路不可用，正在尝试备用线路…'), findsOneWidget);
+      // 收尾：放行第二次下载，避免挂起的 Future 影响后续测试。
+      service.downloadCompleters[1].complete(await fakeApk(tester, tempDir));
+      await tester.pump();
     });
 
     testWidgets('取消后立即重下：旧下载的迟到回调不把新下载打回 idle', (tester) async {

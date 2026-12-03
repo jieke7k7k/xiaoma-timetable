@@ -12,6 +12,9 @@ enum _DownloadPhase { idle, downloading, needPermission, readyToInstall, failed 
 class UpdateDownloadDialog extends StatefulWidget {
   final String version;
   final String downloadUrl;
+
+  /// 国内备用下载地址（WB_SPEC_262，可空；为空时只走主源）
+  final String? fallbackDownloadUrl;
   final String? releaseUrl;
   final String? changelog;
   final VoidCallback? onOpenReleaseNotes;
@@ -21,6 +24,7 @@ class UpdateDownloadDialog extends StatefulWidget {
     super.key,
     required this.version,
     required this.downloadUrl,
+    this.fallbackDownloadUrl,
     this.releaseUrl,
     this.changelog,
     this.onOpenReleaseNotes,
@@ -48,6 +52,9 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
   );
   String? _errorMessage;
   File? _downloadedFile;
+
+  /// 是否正在走备用线路（WB_SPEC_262 4A：切源时进度条下提示）
+  bool _usingFallback = false;
   /// 调起安装器重入锁（S3-5）：防「授权回流 + 手动点立即安装」并发重复调起系统安装器
   bool _isTriggeringInstall = false;
   /// F21①：进度 UI 刷新节流状态（按 ≥100ms 或进度变化 ≥1% 刷新）
@@ -89,15 +96,35 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
     _lastProgressPercent = null;
     setState(() {
       _phase = _DownloadPhase.downloading;
+      _usingFallback = false;
       _errorMessage = null;
       _progress = const ApkDownloadProgress(receivedBytes: 0, totalBytes: -1);
     });
 
+    final fallback = widget.fallbackDownloadUrl?.trim();
+    final fallbackUrls = (fallback != null && fallback.isNotEmpty)
+        ? <String>[fallback]
+        : const <String>[];
+
     try {
       final file = await _service.downloadApk(
         url: widget.downloadUrl,
+        fallbackUrls: fallbackUrls,
         version: widget.version,
         cancelToken: _cancelToken,
+        onSourceChange: (sourceIndex, totalSources) {
+          if (!mounted || generation != _downloadGeneration) return;
+          setState(() {
+            _usingFallback = sourceIndex > 0;
+            // F21 节流状态一并重置，否则备用源首帧进度可能被吞掉。
+            _lastProgressUiAt = null;
+            _lastProgressPercent = null;
+            _progress = const ApkDownloadProgress(
+              receivedBytes: 0,
+              totalBytes: -1,
+            );
+          });
+        },
         onProgress: (p) {
           if (!mounted || generation != _downloadGeneration) return;
           final now = DateTime.now();
@@ -126,11 +153,13 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
         // 取消下载停在原弹窗，可再次点「去下载」
         setState(() {
           _phase = _DownloadPhase.idle;
+          _usingFallback = false;
           _errorMessage = null;
         });
       } else {
         setState(() {
           _phase = _DownloadPhase.failed;
+          _usingFallback = false;
           _errorMessage = e.message;
         });
       }
@@ -140,6 +169,7 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
       if (!mounted || generation != _downloadGeneration) return;
       setState(() {
         _phase = _DownloadPhase.failed;
+        _usingFallback = false;
         _errorMessage = '下载失败：$e';
       });
     }
@@ -151,6 +181,7 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
     _cancelToken?.cancel();
     setState(() {
       _phase = _DownloadPhase.idle;
+      _usingFallback = false;
       _errorMessage = null;
     });
   }
@@ -228,6 +259,15 @@ class _UpdateDownloadDialogState extends State<UpdateDownloadDialog>
                     ),
                   ],
                 ),
+                if (_usingFallback) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    '主线路不可用，正在尝试备用线路…',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
             ],
 
             if (_phase == _DownloadPhase.needPermission)

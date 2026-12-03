@@ -18,6 +18,7 @@ class LatestInfo {
     required this.versionCode,
     required this.notes,
     required this.downloadUrl,
+    this.downloadUrlCn = '',
     required this.releaseUrl,
   });
 
@@ -25,6 +26,9 @@ class LatestInfo {
   final int versionCode;
   final String notes;
   final String downloadUrl;
+
+  /// 国内备用下载地址（WB_SPEC_262，可选；老版本 channel.json 没有时为空）
+  final String downloadUrlCn;
   final String releaseUrl;
 }
 
@@ -69,6 +73,7 @@ ChannelInfo? parseChannel(String raw) {
         versionCode: (l['versionCode'] as num?)?.toInt() ?? 0,
         notes: l['notes'] as String? ?? '',
         downloadUrl: l['downloadUrl'] as String? ?? '',
+        downloadUrlCn: l['downloadUrlCn'] as String? ?? '',
         releaseUrl: l['releaseUrl'] as String? ?? '',
       );
     }
@@ -104,6 +109,18 @@ class ChannelService {
 
   static const String channelUrl =
       'https://raw.githubusercontent.com/jieke7k7k/xiaoma-app-channel/main/channel.json';
+
+  /// jsDelivr 镜像（WB_SPEC_262）：同一份 channel.json 的国内可达地址，
+  /// GitHub raw 不通时自动切过来读
+  static const String channelMirrorUrl =
+      'https://cdn.jsdelivr.net/gh/jieke7k7k/xiaoma-app-channel@main/channel.json';
+
+  /// 检查更新的默认源顺序（1A）：GitHub raw 5 秒 → jsDelivr 8 秒
+  static const List<({String url, Duration timeout})> _defaultSources =
+      <({String url, Duration timeout})>[
+    (url: channelUrl, timeout: Duration(seconds: 5)),
+    (url: channelMirrorUrl, timeout: Duration(seconds: 8)),
+  ];
 
   /// 问题反馈入口：公开通道仓的 Issues（源码仓是私有的，外人打不开）
   static const String issuesUrl =
@@ -161,33 +178,50 @@ class ChannelService {
       });
 
   /// 拉取最新通道内容并写缓存；失败返回缓存，都没有返回 null
-  static Future<ChannelInfo?> fetch() async {
+  /// （WB_SPEC_262：顺序尝试 GitHub raw（5 秒）→ jsDelivr 镜像（8 秒），
+  /// 仅 200 且 JSON 合法才算成功并写缓存；全部失败回退本地缓存。）
+  static Future<ChannelInfo?> fetch({
+    HttpClient Function()? httpClientFactory,
+    List<({String url, Duration timeout})>? sources,
+  }) async {
     // 网络请求不占状态锁：拉取完成后再在锁内重读最新状态并合并写入，
     // 防止覆盖网络耗时期间发生的 markSeen / dismiss 写入 (B18)
     String? fetchedRaw;
     ChannelInfo? fetchedInfo;
-    // client 声明在 try 外、构造在 try 内：构造本身也可能抛
-    // （如测试环境阻断 HttpClient 创建），必须同样静默回退缓存
-    HttpClient? client;
-    try {
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-      final req = await client.getUrl(Uri.parse(channelUrl));
-      final resp = await req.close().timeout(const Duration(seconds: 8));
-      if (resp.statusCode == 200) {
-        final raw = await resp
-            .transform(utf8.decoder)
-            .join()
-            .timeout(const Duration(seconds: 8));
-        final info = parseChannel(raw);
-        if (info != null) {
-          fetchedRaw = raw;
-          fetchedInfo = info;
+    final candidates = sources ?? _defaultSources;
+    final clientFactory = httpClientFactory ?? HttpClient.new;
+    for (final source in candidates) {
+      // client 声明在 try 外、构造在 try 内：构造本身也可能抛
+      // （如测试环境阻断 HttpClient 创建），必须同样静默切下一个源
+      HttpClient? client;
+      try {
+        client = clientFactory()..connectionTimeout = source.timeout;
+        final req = await client
+            .getUrl(Uri.parse(source.url))
+            .timeout(source.timeout);
+        final resp = await req.close().timeout(source.timeout);
+        if (resp.statusCode == HttpStatus.ok) {
+          final raw = await resp
+              .transform(utf8.decoder)
+              .join()
+              .timeout(source.timeout);
+          final info = parseChannel(raw);
+          if (info != null) {
+            fetchedRaw = raw;
+            fetchedInfo = info;
+            break;
+          }
+        } else {
+          await resp.drain<void>().timeout(
+            const Duration(seconds: 2),
+            onTimeout: () {},
+          );
         }
+      } catch (_) {
+        // 当前源失败，静默切换下一个地址
+      } finally {
+        client?.close(force: true);
       }
-    } catch (_) {
-      // 无网/超时：静默回退缓存
-    } finally {
-      client?.close();
     }
 
     if (fetchedRaw != null && fetchedInfo != null) {

@@ -64,6 +64,10 @@ class ApkDownloadCancelToken {
       onCancel();
     }
   }
+
+  void _detach() {
+    _onCancel = null;
+  }
 }
 
 /// 下载异常（区分用户主动取消与网络/IO 失败）
@@ -119,26 +123,25 @@ class ApkDownloadService {
   }
 
   /// 下载安装包到缓存目录，支持 302 重定向、进度回调、取消与断点续传
+  /// （WB_SPEC_262：主源失败自动切备用源；用户取消与空间不足直接中止，不切源。）
   Future<File> downloadApk({
     required String url,
+    List<String> fallbackUrls = const <String>[],
     required String version,
     required void Function(ApkDownloadProgress progress) onProgress,
+    void Function(int sourceIndex, int totalSources)? onSourceChange,
     ApkDownloadCancelToken? cancelToken,
-    Duration connectionTimeout = const Duration(seconds: 20),
-    Duration idleTimeout = const Duration(seconds: 30),
+    Duration connectionTimeout = const Duration(seconds: 10),
+    Duration idleTimeout = const Duration(seconds: 15),
+    Duration fallbackConnectionTimeout = const Duration(seconds: 20),
+    Duration fallbackIdleTimeout = const Duration(seconds: 30),
   }) async {
-    final uri = Uri.tryParse(url.trim());
-    if (uri == null || uri.scheme != 'https') {
+    // 只认 HTTPS（B17）；空串、重复与无效地址直接过滤掉
+    final uris = _parseValidUris(<String>[url, ...fallbackUrls]);
+    if (uris.isEmpty) {
       throw const ApkDownloadException('下载地址无效（仅支持 HTTPS）');
     }
 
-    HttpClient? client;
-    IOSink? sink;
-    StreamSubscription<List<int>>? subscription;
-    // DeepSeek 复审 P1-5 相关（2026-11-22 我自查补出）：中途取消时
-    // subscription.cancel() 会 detach 监听器，流的 onDone/onError 不会再
-    // 触发，若不手动补完 completer，await completer.future 会永远挂起。
-    Completer<void>? activeCompleter;
     // 供 on FileSystemException 清理残余 .part 用（partFile 本体在 try 内
     // 声明，catch 里不可见，故另留一个外层引用）。
     File? partFileForCleanup;
@@ -183,10 +186,93 @@ class ApkDownloadService {
         }
       }
 
+      // 顺序尝试主源与备用源：任一源失败（网络/超时/状态码/HTML 墙/PK 坏包）
+      // 都切下一个；用户取消与空间不足直接中止，不切源。
+      ApkDownloadException? lastError;
+      for (var sourceIndex = 0; sourceIndex < uris.length; sourceIndex++) {
+        if (cancelToken?.isCancelled == true) {
+          throw const ApkDownloadException('已取消下载', isCancelled: true);
+        }
+        // 3A：切源时删旧 .part 从头下载，防两边包不一致时跨源拼包损坏
+        if (sourceIndex > 0) {
+          try {
+            if (await partFile.exists()) await partFile.delete();
+          } catch (_) {
+            // 删不掉就按从头写覆盖
+          }
+          onSourceChange?.call(sourceIndex, uris.length);
+          onProgress(
+            const ApkDownloadProgress(receivedBytes: 0, totalBytes: -1),
+          );
+        }
+        final connTimeout =
+            sourceIndex == 0 ? connectionTimeout : fallbackConnectionTimeout;
+        final stallTimeout =
+            sourceIndex == 0 ? idleTimeout : fallbackIdleTimeout;
+        try {
+          return await _downloadSingleSource(
+            uri: uris[sourceIndex],
+            finalFile: finalFile,
+            partFile: partFile,
+            onProgress: onProgress,
+            cancelToken: cancelToken,
+            connectionTimeout: connTimeout,
+            stallTimeout: stallTimeout,
+          );
+        } on ApkDownloadException catch (e) {
+          if (e.isCancelled) rethrow;
+          lastError = e;
+          if (sourceIndex > 0) {
+            // 备用源中途失败会留下备用源字节的 .part；点重试回主源时
+            // 不再续传它，必须清掉，防跨源拼包（两边是同一文件时本无害，
+            // 但版本错位时会拼出坏包）。
+            try {
+              if (await partFile.exists()) await partFile.delete();
+            } catch (_) {
+              // 删不掉就按从头写覆盖
+            }
+          }
+          if (sourceIndex == uris.length - 1) rethrow;
+        }
+      }
+      throw lastError ?? const ApkDownloadException('下载失败，请稍后重试');
+    } on ApkDownloadException {
+      rethrow;
+    } on FileSystemException {
+      // WB_SPEC_252 §3：写满时提示存储空间不足，并清理残余 .part。
+      try {
+        await partFileForCleanup?.delete();
+      } catch (_) {
+        // 删不掉不影响提示
+      }
+      throw const ApkDownloadException('存储空间不足，请清理后重试');
+    }
+  }
+
+  /// 从单个源下载安装包（断点续传 + PK 校验）；失败抛 ApkDownloadException，
+  /// FileSystemException 原样上抛（由 downloadApk 转存储空间不足、不切源）。
+  Future<File> _downloadSingleSource({
+    required Uri uri,
+    required File finalFile,
+    required File partFile,
+    required void Function(ApkDownloadProgress progress) onProgress,
+    required ApkDownloadCancelToken? cancelToken,
+    required Duration connectionTimeout,
+    required Duration stallTimeout,
+  }) async {
+    HttpClient? client;
+    IOSink? sink;
+    StreamSubscription<List<int>>? subscription;
+    // DeepSeek 复审 P1-5 相关（2026-11-22 我自查补出）：中途取消时
+    // subscription.cancel() 会 detach 监听器，流的 onDone/onError 不会再
+    // 触发，若不手动补完 completer，await completer.future 会永远挂起。
+    Completer<void>? activeCompleter;
+
+    try {
       var resumeFrom = await partFile.exists() ? await partFile.length() : 0;
       client = _httpClientFactory()
         ..connectionTimeout = connectionTimeout
-        ..idleTimeout = idleTimeout;
+        ..idleTimeout = stallTimeout;
 
       cancelToken?._attach(() {
         subscription?.cancel();
@@ -206,6 +292,7 @@ class ApkDownloadService {
           initialUri: uri,
           resumeFrom: resumeFrom,
           cancelToken: cancelToken,
+          timeout: connectionTimeout,
         );
         if (cancelToken?.isCancelled == true) {
           throw const ApkDownloadException('已取消下载', isCancelled: true);
@@ -215,7 +302,10 @@ class ApkDownloadService {
         // 删掉从头重下，只认 200/206 会永久卡死。
         if (response.statusCode == HttpStatus.requestedRangeNotSatisfiable &&
             resumeFrom > 0) {
-          await response.drain<void>();
+          await response.drain<void>().timeout(
+            const Duration(seconds: 2),
+            onTimeout: () {},
+          );
           if (attempt == 0) {
             try {
               await partFile.delete();
@@ -231,9 +321,24 @@ class ApkDownloadService {
         final isPartial = response.statusCode == HttpStatus.partialContent;
         final isOk = response.statusCode == HttpStatus.ok;
         if (!isOk && !isPartial) {
+          await response.drain<void>().timeout(
+            const Duration(seconds: 2),
+            onTimeout: () {},
+          );
           throw ApkDownloadException(
             '服务器返回异常状态码（${response.statusCode}）',
           );
+        }
+
+        // WB_SPEC_262：拦截被风控跳转到登录页或错误页的 HTML 响应
+        // （200 text/html 不是安装包，必须切源，不能当包下下来）。
+        final mimeType = response.headers.contentType?.mimeType.toLowerCase();
+        if (mimeType == 'text/html') {
+          await response.drain<void>().timeout(
+            const Duration(seconds: 2),
+            onTimeout: () {},
+          );
+          throw const ApkDownloadException('下载地址返回了网页而非安装包');
         }
 
         // 服务器支持 206 续传时追加写入；否则从头覆盖写入
@@ -252,7 +357,9 @@ class ApkDownloadService {
 
         final completer = Completer<void>();
         activeCompleter = completer;
-        subscription = response.listen(
+        // WB_SPEC_262：数据流加卡顿超时（idleTimeout 是连接池空闲超时，
+        // 防不住下载中途假死），超过 stallTimeout 无数据即抛超时切源。
+        subscription = response.timeout(stallTimeout).listen(
           (chunk) {
             if (cancelToken?.isCancelled == true) {
               subscription?.cancel();
@@ -296,10 +403,14 @@ class ApkDownloadService {
             (downloadedLen != totalBytes || received != totalBytes)) {
           throw const ApkDownloadException('下载不完整，请重试');
         }
-        final raf = await partFile.open();
-        final header = await raf.read(2);
-        await raf.close();
-        if (header.length < 2 || header[0] != 0x50 || header[1] != 0x4B) {
+        if (!await _startsWithPkMagic(partFile)) {
+          // WB_SPEC_262：PK 校验失败删 .part，否则重试会基于脏文件
+          // Range 追加，永远下不出干净包。
+          try {
+            await partFile.delete();
+          } catch (_) {
+            // 删不掉不影响报错
+          }
           throw const ApkDownloadException('下载的文件不是有效的安装包，请重试');
         }
 
@@ -310,6 +421,9 @@ class ApkDownloadService {
         return await partFile.rename(finalFile.path);
       }
     } on ApkDownloadException {
+      rethrow;
+    } on FileSystemException {
+      // 原样上抛：downloadApk 转「存储空间不足」且不切源
       rethrow;
     } on SocketException {
       // 取消时 _attach 回调会 close client，正在连接的 getUrl 会以
@@ -329,23 +443,16 @@ class ApkDownloadService {
         throw const ApkDownloadException('已取消下载', isCancelled: true);
       }
       throw ApkDownloadException('下载连接异常：${e.message}');
-    } on FileSystemException {
-      // WB_SPEC_252 §3：写满时提示存储空间不足，并清理残余 .part。
-      try {
-        await partFileForCleanup?.delete();
-      } catch (_) {
-        // 删不掉不影响提示
-      }
-      throw const ApkDownloadException('存储空间不足，请清理后重试');
     } catch (e) {
       if (cancelToken?.isCancelled == true) {
         throw const ApkDownloadException('已取消下载', isCancelled: true);
       }
       throw ApkDownloadException('下载中断：$e');
     } finally {
+      cancelToken?._detach();
       await subscription?.cancel();
       await sink?.close();
-      client?.close(force: false);
+      client?.close(force: true);
     }
   }
 
@@ -356,11 +463,13 @@ class ApkDownloadService {
     required Uri initialUri,
     required int resumeFrom,
     ApkDownloadCancelToken? cancelToken,
+    required Duration timeout,
     int maxRedirects = 8,
   }) async {
     var currentUri = initialUri;
     for (var redirects = 0; ; redirects++) {
-      final request = await client.getUrl(currentUri);
+      // WB_SPEC_262：getUrl 与 close 都加超时，防连接/首包假死
+      final request = await client.getUrl(currentUri).timeout(timeout);
       request.followRedirects = false;
       if (resumeFrom > 0) {
         request.headers.set(
@@ -368,9 +477,12 @@ class ApkDownloadService {
           'bytes=$resumeFrom-',
         );
       }
-      final response = await request.close();
+      final response = await request.close().timeout(timeout);
       if (cancelToken?.isCancelled == true) {
-        await response.drain<void>();
+        await response.drain<void>().timeout(
+          const Duration(seconds: 2),
+          onTimeout: () {},
+        );
         throw const ApkDownloadException('已取消下载', isCancelled: true);
       }
       final isRedirect = response.statusCode == HttpStatus.movedPermanently ||
@@ -381,7 +493,10 @@ class ApkDownloadService {
       if (!isRedirect) return response;
 
       final location = response.headers.value(HttpHeaders.locationHeader);
-      await response.drain<void>();
+      await response.drain<void>().timeout(
+        const Duration(seconds: 2),
+        onTimeout: () {},
+      );
       if (location == null || location.trim().isEmpty) {
         throw const ApkDownloadException('下载重定向地址无效');
       }
@@ -394,6 +509,25 @@ class ApkDownloadService {
       }
       currentUri = nextUri;
     }
+  }
+
+  /// 解析主源 + 备用源地址：只认 HTTPS（B17），空串、重复与无效地址过滤掉。
+  /// （与 Neon 原版有意不同：Neon 放行了 http，本仓坚持仅 HTTPS。）
+  static List<Uri> _parseValidUris(List<String> rawUrls) {
+    final result = <Uri>[];
+    final seen = <String>{};
+    for (final raw in rawUrls) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty || !seen.add(trimmed)) continue;
+      final uri = Uri.tryParse(trimmed);
+      if (uri != null &&
+          uri.scheme == 'https' &&
+          uri.hasAuthority &&
+          uri.host.isNotEmpty) {
+        result.add(uri);
+      }
+    }
+    return result;
   }
 
   /// 文件头是否为 APK 的 ZIP 魔数 PK（缓存复用与落盘前校验共用）。

@@ -16,12 +16,26 @@ class _FakeResponseSpec {
   /// 覆盖响应体流（中途取消测试用 StreamController 精确控制投递时机）。
   final Stream<List<int>>? stream;
 
+  /// 覆盖响应 Content-Type（WB_SPEC_262：text/html 墙测试用）。
+  final ContentType? contentType;
+
   const _FakeResponseSpec(
     this.statusCode,
     this.chunks, {
     this.contentLengthOverride,
     this.stream,
+    this.contentType,
   });
+}
+
+/// 假响应头：只实现 contentType，其余成员走 noSuchMethod。
+class _FakeResponseHeaders implements HttpHeaders {
+  ContentType? contentType;
+
+  _FakeResponseHeaders({this.contentType});
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _FakeHttpClient implements HttpClient {
@@ -96,6 +110,7 @@ class _FakeHttpClientRequest implements HttpClientRequest {
       statusCode: spec.statusCode,
       contentLengthOverride: spec.contentLengthOverride,
       stream: spec.stream,
+      headers: _FakeResponseHeaders(contentType: spec.contentType),
     );
   }
 
@@ -129,12 +144,16 @@ class _FakeHttpClientResponse extends Stream<List<int>>
   @override
   final int statusCode;
 
+  @override
+  final HttpHeaders headers;
+
   _FakeHttpClientResponse({
     required this.chunks,
     required this.statusCode,
     this.contentLengthOverride,
     this.stream,
-  });
+    HttpHeaders? headers,
+  }) : headers = headers ?? _FakeResponseHeaders();
 
   @override
   int get contentLength =>
@@ -524,4 +543,303 @@ void main() {
       );
     });
   });
+  group('WB_SPEC_262 备用下载通道', () {
+    /// 按顺序返回假客户端：每次调用工厂取队列下一个 spec（每个源一个新
+    /// HttpClient，与真实行为一致——旧 client 已 close，不能复用）。
+    ApkDownloadService serviceWithSpecs(
+      Directory tempDir,
+      List<_FakeResponseSpec> specs,
+      List<_FakeHttpClient> createdClients,
+    ) {
+      var callIndex = 0;
+      return ApkDownloadService(
+        httpClientFactory: () {
+          final c = _FakeHttpClient(specs: [specs[callIndex++]]);
+          createdClients.add(c);
+          return c;
+        },
+        getCacheDir: () async => tempDir,
+      );
+    }
+
+    test('主源 500 → 自动切备用源并下完，onSourceChange(1, 2) 触发一次', () async {
+      final tempDir = await Directory.systemTemp.createTemp('apk_dl_262_500');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final createdClients = <_FakeHttpClient>[];
+      final sourceChanges = <(int, int)>[];
+      final service = serviceWithSpecs(tempDir, [
+        const _FakeResponseSpec(HttpStatus.internalServerError, []),
+        _FakeResponseSpec(HttpStatus.ok, _pkChunks()),
+      ], createdClients);
+
+      final file = await service.downloadApk(
+        url: 'https://main.example.com/x.apk',
+        fallbackUrls: ['https://gitee.example.com/x.apk'],
+        version: '2.11.0',
+        onProgress: (_) {},
+        onSourceChange: (i, n) => sourceChanges.add((i, n)),
+      );
+
+      expect(createdClients, hasLength(2));
+      expect(sourceChanges, [(1, 2)]);
+      expect(await file.length(), 1000);
+    });
+
+    test('主源 200 text/html（风控登录页）→ 切备用源', () async {
+      final tempDir = await Directory.systemTemp.createTemp('apk_dl_262_html');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final createdClients = <_FakeHttpClient>[];
+      final sourceChanges = <(int, int)>[];
+      final service = serviceWithSpecs(tempDir, [
+        _FakeResponseSpec(
+          HttpStatus.ok,
+          [
+            [0x3C, 0x68, 0x74, 0x6D, 0x6C, 0x3E], // "<html>"
+          ],
+          contentType: ContentType.html,
+        ),
+        _FakeResponseSpec(HttpStatus.ok, _pkChunks()),
+      ], createdClients);
+
+      final file = await service.downloadApk(
+        url: 'https://main.example.com/x.apk',
+        fallbackUrls: ['https://gitee.example.com/x.apk'],
+        version: '2.11.0',
+        onProgress: (_) {},
+        onSourceChange: (i, n) => sourceChanges.add((i, n)),
+      );
+
+      expect(createdClients, hasLength(2));
+      expect(sourceChanges, [(1, 2)]);
+      expect(await file.length(), 1000);
+    });
+
+    test('主源下到一半断开 → 删 .part 从头切备用源（备用请求不带 Range）', () async {
+      final tempDir = await Directory.systemTemp.createTemp('apk_dl_262_mid');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final createdClients = <_FakeHttpClient>[];
+      final sourceChanges = <(int, int)>[];
+      Stream<List<int>> flakyStream() async* {
+        yield _pkChunks()[0];
+        throw const SocketException('connection reset');
+      }
+
+      final service = serviceWithSpecs(tempDir, [
+        _FakeResponseSpec(HttpStatus.ok, const [], stream: flakyStream()),
+        _FakeResponseSpec(HttpStatus.ok, _pkChunks()),
+      ], createdClients);
+
+      final file = await service.downloadApk(
+        url: 'https://main.example.com/x.apk',
+        fallbackUrls: ['https://gitee.example.com/x.apk'],
+        version: '2.11.0',
+        onProgress: (_) {},
+        onSourceChange: (i, n) => sourceChanges.add((i, n)),
+      );
+
+      expect(createdClients, hasLength(2));
+      expect(sourceChanges, [(1, 2)]);
+      // 备用源请求不带 Range：旧 .part 已删，从头下
+      expect(createdClients[1].rangeHeaders, hasLength(1));
+      expect(createdClients[1].rangeHeaders[0], isNull);
+      expect(await file.length(), 1000);
+      final partFile = File(
+        '${tempDir.path}/apk_updates/xiaomakebiao_v2.11.0.apk.part',
+      );
+      expect(await partFile.exists(), isFalse);
+    });
+
+    test('预取消不切源：不发起任何请求', () async {
+      final tempDir = await Directory.systemTemp.createTemp('apk_dl_262_cx');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final createdClients = <_FakeHttpClient>[];
+      final token = ApkDownloadCancelToken()..cancel();
+      final service = serviceWithSpecs(tempDir, [
+        _FakeResponseSpec(HttpStatus.ok, _pkChunks()),
+      ], createdClients);
+
+      await expectLater(
+        service.downloadApk(
+          url: 'https://main.example.com/x.apk',
+          fallbackUrls: ['https://gitee.example.com/x.apk'],
+          version: '2.11.0',
+          cancelToken: token,
+          onProgress: (_) {},
+        ),
+        throwsA(
+          isA<ApkDownloadException>().having(
+            (e) => e.isCancelled,
+            'isCancelled',
+            isTrue,
+          ),
+        ),
+      );
+      expect(createdClients, isEmpty);
+    });
+
+    test('空间不足（FileSystemException）不切源：写盘阶段抛才作数', () async {
+      final tempDir = await Directory.systemTemp.createTemp('apk_dl_262_fs');
+      addTearDown(() => tempDir.delete(recursive: true));
+      // .part 路径预先占成目录：主源 200 后 openWrite 写盘即抛
+      // FileSystemException（写盘阶段，非 getCacheDir 阶段）。
+      final partDir = Directory(
+        '${tempDir.path}/apk_updates/xiaomakebiao_v2.11.0.apk.part',
+      );
+      await partDir.create(recursive: true);
+      final createdClients = <_FakeHttpClient>[];
+      final service = serviceWithSpecs(tempDir, [
+        _FakeResponseSpec(HttpStatus.ok, _pkChunks()),
+        _FakeResponseSpec(HttpStatus.ok, _pkChunks()),
+      ], createdClients);
+
+      await expectLater(
+        service.downloadApk(
+          url: 'https://main.example.com/x.apk',
+          fallbackUrls: ['https://gitee.example.com/x.apk'],
+          version: '2.11.0',
+          onProgress: (_) {},
+        ),
+        throwsA(
+          isA<ApkDownloadException>().having(
+            (e) => e.message,
+            'message',
+            contains('存储空间不足'),
+          ),
+        ),
+      );
+      // 主源已请求过、备用源没碰：写盘失败直接中止，不切源。
+      expect(createdClients, hasLength(1));
+    });
+
+    test('下载中途取消不切源', () async {
+      final tempDir = await Directory.systemTemp.createTemp('apk_dl_262_mcx');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final controller = StreamController<List<int>>();
+      addTearDown(() => controller.close());
+      final firstChunkDelivered = Completer<void>();
+      final token = ApkDownloadCancelToken();
+      final createdClients = <_FakeHttpClient>[];
+      final service = serviceWithSpecs(tempDir, [
+        _FakeResponseSpec(HttpStatus.ok, const [], stream: controller.stream),
+        _FakeResponseSpec(HttpStatus.ok, _pkChunks()),
+      ], createdClients);
+
+      final future = service.downloadApk(
+        url: 'https://main.example.com/x.apk',
+        fallbackUrls: ['https://gitee.example.com/x.apk'],
+        version: '2.11.0',
+        cancelToken: token,
+        onProgress: (p) {
+          if (p.receivedBytes > 0 && !firstChunkDelivered.isCompleted) {
+            firstChunkDelivered.complete();
+          }
+        },
+      );
+      controller.add(_pkChunks()[0]);
+      await firstChunkDelivered.future;
+      token.cancel();
+
+      await expectLater(
+        future,
+        throwsA(
+          isA<ApkDownloadException>().having(
+            (e) => e.isCancelled,
+            'isCancelled',
+            isTrue,
+          ),
+        ),
+      ).timeout(const Duration(seconds: 5));
+      // 只请求过主源，备用源没碰。
+      expect(createdClients, hasLength(1));
+    });
+
+    test('数据流卡顿超时切备用源', () async {
+      final tempDir =
+          await Directory.systemTemp.createTemp('apk_dl_262_stall');
+      addTearDown(() => tempDir.delete(recursive: true));
+      // 主源响应头到了、体一直不来：流永远不吐数据也不关。
+      final controller = StreamController<List<int>>();
+      addTearDown(() => controller.close());
+      final createdClients = <_FakeHttpClient>[];
+      final sourceChanges = <(int, int)>[];
+      final service = serviceWithSpecs(tempDir, [
+        _FakeResponseSpec(HttpStatus.ok, const [], stream: controller.stream),
+        _FakeResponseSpec(HttpStatus.ok, _pkChunks()),
+      ], createdClients);
+
+      final file = await service.downloadApk(
+        url: 'https://main.example.com/x.apk',
+        fallbackUrls: ['https://gitee.example.com/x.apk'],
+        version: '2.11.0',
+        onProgress: (_) {},
+        onSourceChange: (i, n) => sourceChanges.add((i, n)),
+        idleTimeout: const Duration(milliseconds: 100),
+      );
+
+      expect(createdClients, hasLength(2));
+      expect(sourceChanges, [(1, 2)]);
+      expect(await file.length(), 1000);
+    });
+
+    test('PK 校验失败删 .part（重试不再基于脏文件续传）', () async {
+      final tempDir = await Directory.systemTemp.createTemp('apk_dl_262_pk');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final service = ApkDownloadService(
+        httpClientFactory: () => _FakeHttpClient(
+          specs: [
+            _FakeResponseSpec(HttpStatus.ok, [
+              List<int>.filled(100, 1),
+            ]),
+          ],
+        ),
+        getCacheDir: () async => tempDir,
+      );
+
+      await expectLater(
+        service.downloadApk(
+          url: 'https://example.com/x.apk',
+          version: '2.11.0',
+          onProgress: (_) {},
+        ),
+        throwsA(
+          isA<ApkDownloadException>().having(
+            (e) => e.message,
+            'message',
+            contains('不是有效的安装包'),
+          ),
+        ),
+      );
+      final partFile = File(
+        '${tempDir.path}/apk_updates/xiaomakebiao_v2.11.0.apk.part',
+      );
+      expect(await partFile.exists(), isFalse);
+    });
+
+    test('fallbackUrls 过滤空串、无效地址与 http（只留 HTTPS）', () async {
+      final tempDir = await Directory.systemTemp.createTemp('apk_dl_262_flt');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final createdClients = <_FakeHttpClient>[];
+      final service = serviceWithSpecs(tempDir, [
+        const _FakeResponseSpec(HttpStatus.internalServerError, []),
+        _FakeResponseSpec(HttpStatus.ok, _pkChunks()),
+      ], createdClients);
+
+      final file = await service.downloadApk(
+        url: 'https://main.example.com/x.apk',
+        fallbackUrls: [
+          '',
+          'not-a-url',
+          'http://plain.example.com/x.apk',
+          'https://gitee.example.com/x.apk',
+        ],
+        version: '2.11.0',
+        onProgress: (_) {},
+      );
+
+      // 只剩 1 个有效备用源：共 2 次请求
+      expect(createdClients, hasLength(2));
+      expect(await file.length(), 1000);
+    });
+  });
+
 }

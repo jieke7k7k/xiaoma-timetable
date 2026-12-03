@@ -98,6 +98,8 @@ class _AboutPageState extends State<AboutPage> {
       builder: (_) => UpdateDownloadDialog(
         version: latest.versionName,
         downloadUrl: latest.downloadUrl,
+        // WB_SPEC_262：有国内备用地址时传给弹窗，主源不通自动切备用源
+        fallbackDownloadUrl: latest.downloadUrlCn,
         releaseUrl: latest.releaseUrl,
         changelog: latest.notes,
         // 「更新说明」不动：仍外跳 GitHub Release 页看文字说明
