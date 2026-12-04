@@ -99,6 +99,15 @@ class WebScheduleParser {
     r'(?:\s*[([（]\s*([单双])周?\s*[)）\]]|\s*([单双])(?:周|(?![\u4e00-\u9fa5])))?',
   );
   static final _weekSingleRe = RegExp(r'(?<![-\d])(\d+)\s*周');
+  // WB_SPEC_271 SS2：密集格式里的「课名+⊙N周」锚点（如「水处理生物学⊙6周」）
+  static final _soloWeekRe =
+      RegExp(r'⊙\s*(\d+)\s*(?:[-~–—]\s*(\d+))?\s*周');
+  // WB_SPEC_271 SS1(A)：教务页底部的「实践课程：…」备注行，不是课
+  static final _noteLabelRe =
+      RegExp(r'^(实践课程|实习|毕业设计|毕业论文)[：:]');
+  // 全角方括号（写文件链路会吞字面方括号，一律用转义）
+  static const _lBracket = '\u3010';
+  static const _rBracket = '\u3011';
   static final _sectionRe = RegExp(
     r'[（(]?\s*(\d+)\s*[-~–—]\s*(\d+)\s*节\s*[)）]?',
   );
@@ -179,6 +188,8 @@ class WebScheduleParser {
           nextSection = rowStart + 1;
         }
 
+        // WB_SPEC_271 SS2：行尾节次（行标签「3-4」即该行占 3-4 两节）
+        final rowEnd = nextSection - 1;
         colWeekday.forEach((col, weekday) {
           if (col >= row.length) return;
           final cell = row[col];
@@ -190,12 +201,15 @@ class WebScheduleParser {
               b,
               weekday: weekday,
               rowStart: rowStart,
+              rowEnd: rowEnd,
               semesterId: semesterId,
               totalWeeks: totalWeeks,
               colorIndex: courses.length,
             );
             if (course == null) {
-              if (b.name.isNotEmpty) {
+              // g 271 第一轮建议 3：多行备注行（首行成名、次行含周次）被过滤后
+              // 不应再进 errors 弹窗误报。
+              if (b.name.isNotEmpty && !_noteLabelRe.hasMatch(b.name)) {
                 errors.add('「${b.name}」缺少周次信息，已跳过');
               }
               continue;
@@ -337,7 +351,129 @@ class WebScheduleParser {
       }
     }
     flush();
-    return blocks;
+    // WB_SPEC_271 SS2：一格多课挤在一行（「课名⊙N周…调标记课名⊙N周…」）时按 ⊙ 锚点拆块，
+    // 否则整段成一门巨名课、周次全并在一起。
+    return _splitDenseBlocks(blocks);
+  }
+
+  /// 一格多课密集文本拆分：块的详情里有 >=2 个「⊙N周」锚点时，按锚点拆成多块。
+  /// 每门课的名字取锚点前最后一个分隔段（分隔符：斜杠、分号或方括号调标记）。
+  static List<_Block> _splitDenseBlocks(List<_Block> blocks) {
+    final out = <_Block>[];
+    for (final b in blocks) {
+      final text = b.details.join(' ');
+      final anchors = _soloWeekRe.allMatches(text).toList();
+      if (anchors.length < 2) {
+        out.add(b);
+        continue;
+      }
+      final starts = <int>[];
+      for (var i = 0; i < anchors.length; i++) {
+        final from = i == 0 ? 0 : anchors[i - 1].end;
+        starts.add(_denseNameStart(text, from, anchors[i].start));
+      }
+      var splitOk = true;
+      final subs = <_Block>[];
+      for (var i = 0; i < anchors.length; i++) {
+        final name =
+            text.substring(starts[i], anchors[i].start).trim();
+        if (name.isEmpty) {
+          splitOk = false;
+          break;
+        }
+        final segEnd =
+            i + 1 < anchors.length ? starts[i + 1] : text.length;
+        var seg = text.substring(starts[i], segEnd);
+        seg = _trimTrailingSeparators(seg);
+        if (seg.isEmpty) {
+          splitOk = false;
+          break;
+        }
+        final nb = _Block(name)..details.add(seg);
+        nb.fields.addAll(b.fields);
+        subs.add(nb);
+      }
+      // 任一子块名字/段为空就不拆，保留原块（宁可巨名也不丢课）
+      out.addAll(splitOk ? subs : [b]);
+    }
+    return out;
+  }
+
+  /// 锚点前最后一个分隔段的起点：从锚点往回找最后一个分隔符
+  ///（斜杠、分号或方括号调标记），起点在它之后；没有分隔符时从 from 起。
+  static int _denseNameStart(String text, int from, int anchorStart) {
+    var start = from;
+    for (var i = anchorStart - 1; i >= from; i--) {
+      final ch = text[i];
+      if (ch == '／' || ch == '/' || ch == ';' || ch == '；') {
+        start = i + 1;
+        break;
+      }
+      if (ch == _rBracket) {
+        start = i + 1;
+        break;
+      }
+    }
+    return start;
+  }
+
+  /// 去掉段尾残留的分隔符（方括号调标记、斜杠、分号与空白）
+  static String _trimTrailingSeparators(String seg) {
+    var s = seg.trim();
+    while (true) {
+      if (s.endsWith(_rBracket)) {
+        final open = s.lastIndexOf(_lBracket);
+        if (open < 0) break;
+        s = s.substring(0, open).trim();
+        continue;
+      }
+      if (s.isEmpty) break;
+      final last = s[s.length - 1];
+      if (last == '／' || last == '/' || last == ';' || last == '；') {
+        s = s.substring(0, s.length - 1).trim();
+        continue;
+      }
+      break;
+    }
+    return s;
+  }
+
+  /// 密集格式兜底：周次锚点之后是「校区 + 教室 + 老师 + (学期)-代码…」。
+  /// 教室取锚点后第一个「汉字 + 数字」（如獐211、给排水室1）；老师取教室后紧跟的
+  /// 2–4 个汉字（遇括号/横线/数字/行尾即停；末尾若重复课名先去掉）。
+  static ({String? classroom, String? teacher}) _extractDenseRoomTeacher(
+    String detailText,
+    String courseName,
+  ) {
+    final weekAnchor = RegExp(
+      r'⊙\s*\d+(?:\s*[-~–—]\s*\d+)?\s*周|\d+\s*周',
+    ).firstMatch(detailText);
+    if (weekAnchor == null) return (classroom: null, teacher: null);
+    var rest = detailText.substring(weekAnchor.end);
+    // 去掉开头的校区（如「黑石礁校区」）
+    final campus = RegExp(r'^.*?校区').firstMatch(rest);
+    if (campus != null) rest = rest.substring(campus.end);
+    final room =
+        RegExp(r'^[\u4e00-\u9fa5]{1,4}\d{1,4}').firstMatch(rest);
+    if (room == null) return (classroom: null, teacher: null);
+    final classroom = room.group(0);
+    var after = rest.substring(room.end);
+    // 课名在后面重复出现时先截掉（如「顾知之渔业简史 6-15周」里的「渔业简史」），
+    // 否则老师名会被多抓几个字。
+    if (courseName.isNotEmpty) {
+      final nameIdx = after.indexOf(courseName);
+      if (nameIdx >= 0) after = after.substring(0, nameIdx);
+    }
+    final teacherMatch =
+        RegExp(r'^[\u4e00-\u9fa5]{2,4}').firstMatch(after);
+    if (teacherMatch == null) return (classroom: classroom, teacher: null);
+    final teacher = teacherMatch.group(0)!;
+    // 老师名不能是场所词（误抓「教室/实验室」之类）
+    const notTeacher = {'教室', '实验室', '校区', '教学楼', '实验楼', '图书馆'};
+    if (notTeacher.contains(teacher)) {
+      return (classroom: classroom, teacher: null);
+    }
+    return (classroom: classroom, teacher: teacher);
   }
 
   /// W2：一格里的后一条详情行是否像一条新排课（独立成块）。
@@ -353,6 +489,7 @@ class WebScheduleParser {
     _Block b, {
     required int weekday,
     required int rowStart,
+    required int rowEnd,
     required int semesterId,
     required int totalWeeks,
     required int colorIndex,
@@ -373,7 +510,8 @@ class WebScheduleParser {
       }
     }
     start ??= rowStart;
-    end ??= start;
+    // 文本里没写节次时默认占整行（rowStart..rowEnd），不只是首节
+    end ??= rowEnd;
 
     // 周次：按每个「N-M周」匹配项的局部单/双后缀独立拼接，避免全局布尔串味（B25②）
     // 前缀式「单周 1-15周」无局部后缀：查本匹配项与上一项之间的空隙文本是否含单/双标记（B5）
@@ -409,16 +547,24 @@ class WebScheduleParser {
     }
     if (weeks.isEmpty) return null;
 
-    // W3：课名清理走 ScheduleDetailParser（去【调】等行首标记与行尾符号）。
+    // W3：课名清理走 ScheduleDetailParser（去调标记等行首标记与行尾符号）。
     var name = ScheduleDetailParser.cleanCourseName(b.name);
     if (name.isEmpty) {
-      // 课名可能和详情挤在同一行：取详情行里周次之前的部分兜底
-      final head = detailText.split(_weekRangeRe).first;
+      // 课名可能和详情挤在同一行：取详情行里第一个周次标记之前的部分兜底
+      //（⊙ 单周或「N周」都算；否则整段详情会变成巨名）。
+      var head = detailText.split(_weekRangeRe).first;
+      final solo = head.indexOf('⊙');
+      if (solo >= 0) head = head.substring(0, solo);
+      final singleWeek = RegExp(r'\d+\s*周').firstMatch(head);
+      if (singleWeek != null) head = head.substring(0, singleWeek.start);
       name = ScheduleDetailParser.cleanCourseName(
         head.replaceAll(_sectionRe, ''),
       );
     }
     if (name.isEmpty) return null;
+    // WB_SPEC_271 SS1(A)：「实践课程：…」这类备注行不是课，直接丢掉（否则会按
+    // 每个星期列生成一门第 15 节幽灵课）。
+    if (_noteLabelRe.hasMatch(name)) return null;
 
     // W1：地点/教师走 ScheduleDetailParser。详情行逐行解析再合并
     // （多行详情各有各的场地/教师，拼成一行会丢掉周次之后的部分）；
@@ -435,6 +581,13 @@ class WebScheduleParser {
     final fromFields = ScheduleDetailParser.parseDetail(b.fields.join('/'));
     classroom ??= fromFields.classroom;
     teacher ??= fromFields.teacher;
+    // WB_SPEC_271 SS2：密集格式（「课名⊙N周校区教室老师」挤在一行）里 parseDetail
+    // 认不出教室/老师时，用周次锚点后的「校区教室老师」结构兜底抓一次。
+    if (classroom == null || teacher == null) {
+      final dense = _extractDenseRoomTeacher(detailText, name);
+      classroom ??= dense.classroom;
+      teacher ??= dense.teacher;
+    }
 
     return Course(
       semesterId: semesterId,

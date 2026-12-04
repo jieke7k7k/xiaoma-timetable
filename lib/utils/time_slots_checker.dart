@@ -302,10 +302,12 @@ class TimeSlotsChecker {
     if (slots.isEmpty) return 0;
     var maxEnd = 0;
     for (final c in courses) {
+      // WB_SPEC_271 SS1(B): 超出作息表的课（如第 15 节幽灵课）不参与行数统计——
+      // 它没有对应的时间、画不出来，不能撑出行数。
+      if (c.endSection > slots.length) continue;
       if (c.endSection > maxEnd) maxEnd = c.endSection;
     }
     if (maxEnd <= 0) return slots.length;
-    if (maxEnd > slots.length) return slots.length;
     return maxEnd;
   }
 

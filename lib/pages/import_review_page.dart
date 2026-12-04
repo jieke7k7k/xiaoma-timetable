@@ -833,15 +833,21 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
       lines.add('${g.name}：${parts.join('、')}');
     }
 
-    final go = await showAppConfirmDialog(
+    // WB_SPEC_271 SS3：保持不变做实色主按钮，自动统一降成文字按钮（默认不点它）；
+    // 文案讲清自动统一的风险：会把没课的周也加上。
+    // g 271 第一轮 BLOCK 修复：showAppConfirmDialog 返回 Future<bool?>，
+    // 点遮罩/返回键关闭时返回 null——null 必须当作「保持不变」，
+    // 只有明确点「自动统一」（keep == false）才走统一写库。
+    final keep = await showAppConfirmDialog(
       context,
       title: '同名课程周数不一致',
       message: '以下同名课程周数不一致：\n${lines.join('\n')}\n'
-          '是否自动统一为最长周数？',
-      confirmLabel: '自动统一',
-      cancelLabel: '保持不变',
+          '点「保持不变」，各排课按自己的周次显示；点「自动统一」，会把同名各排课的'
+          '周次并成最长集合，没课的周也会出现这门课。',
+      confirmLabel: '保持不变',
+      cancelLabel: '自动统一',
     );
-    if (go != true) return;
+    if (keep != false) return;
     if (!mounted) return;
 
     // 一个事务里批量更新：目标行本身不写，只写其余行

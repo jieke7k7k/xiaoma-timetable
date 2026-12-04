@@ -566,14 +566,15 @@ class _ImportPageState extends ConsumerState<ImportPage> {
     DateTime? confirmedStartDate,
     int? detectedCurrentWeek,
   }) async {
-    // WB_SPEC_270 §2.4：刚新建的学期，总周数按解析出的课表自动算（取最大周次），
-    // 核对页顶部显示出来让用户确认；已有学期不触发；检测失败/无课程时不动。
+    // WB_SPEC_271 §4：每次导入都按解析出的课表自动算总周数（取最大周次），
+    // 已有学期也适用；核对页顶部显示出来让用户确认；检测失败/无课程时不动。
     var effectiveTarget = target;
-    if (_freshStartDatePicked != null && courses.isNotEmpty) {
+    if (courses.isNotEmpty) {
       final detectedMax = detectedTotalWeeks(courses);
       if (detectedMax > 0 && detectedMax != target.totalWeeks) {
         try {
-          final updated = target.copyWith(totalWeeks: detectedMax);
+          final updated =
+              target.copyWith(totalWeeks: detectedMax.clamp(1, 30));
           await ref.read(semestersProvider.notifier).updateSemester(updated);
           effectiveTarget = updated;
           if (mounted) setState(() => _target = updated);
