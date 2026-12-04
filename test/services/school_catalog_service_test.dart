@@ -165,9 +165,16 @@ void main() {
       expect(slots[2].section, 3);
       expect(slots[2].startTime, '09:50');
       expect(slots[2].endTime, '10:35');
+      // WB_SPEC_272：9–12 节按吴浩铭（大连海洋在校生）2026-12-04 纠正后的真实作息
+      expect(slots[8].section, 9);
+      expect(slots[8].startTime, '16:05');
+      expect(slots[8].endTime, '16:50');
+      expect(slots[9].section, 10);
+      expect(slots[9].startTime, '18:30');
+      expect(slots[9].endTime, '19:15');
       expect(slots[11].section, 12);
-      expect(slots[11].startTime, '19:45');
-      expect(slots[11].endTime, '20:30');
+      expect(slots[11].startTime, '20:10');
+      expect(slots[11].endTime, '20:55');
     });
   });
 }
