@@ -41,4 +41,4 @@
 - 2026-12-04 19:49：他点「按这个改」，开工。
 - 定向测试：catalog 测试 + wb272 新测试 3 条 + wb270 带子测试 3 条，共 14 条全过；改动文件 analyze 干净。
 - 全量回归：第一遍因虚拟机重启丢了（/tmp 日志清空、后台进程消失）；重跑后 **1301/1301 全过**（271 的 1298 + 本批新增 3 条），日志 `~/workspace/goals/app/hidden_files/full272.log`，末行 "All tests passed!"。重跑前补过一次 sqlite3 软链（虚拟机重启后又丢了）。
-- 提交：待填。
+- 提交：20a2d55（4 文件：schools.json、catalog 测试、wb272 新测试、WB_SPEC_272.md），已推送 main。
