@@ -153,7 +153,7 @@ void main() {
       expect(dlou.initial, 'D');
     });
 
-    test('大连海洋大学 timeSlots 预设为 12 节且第 3 节 09:50-10:35', () async {
+    test('大连海洋大学 timeSlots 预设为 14 节且第 3 节 09:50-10:35', () async {
       final service = SchoolCatalogService();
       final schools = await service.loadSchools();
       final dlou = schools.firstWhere(
@@ -161,20 +161,27 @@ void main() {
       );
       final slots = dlou.timeSlots;
       expect(slots, isNotNull);
-      expect(slots!.length, 12);
+      expect(slots!.length, 14);
       expect(slots[2].section, 3);
       expect(slots[2].startTime, '09:50');
       expect(slots[2].endTime, '10:35');
-      // WB_SPEC_272：9–12 节按吴浩铭（大连海洋在校生）2026-12-04 纠正后的真实作息
+      // WB_SPEC_273：9–14 节按他 2026-12-05 亲口确认正确的截图（图二）核对后的真实作息；
+      // 272 只凭吴浩铭两句话推断成 12 节，漏了第 10 节（16:55–17:40）与第 14 节（21:00–21:45）
       expect(slots[8].section, 9);
       expect(slots[8].startTime, '16:05');
       expect(slots[8].endTime, '16:50');
       expect(slots[9].section, 10);
-      expect(slots[9].startTime, '18:30');
-      expect(slots[9].endTime, '19:15');
-      expect(slots[11].section, 12);
-      expect(slots[11].startTime, '20:10');
-      expect(slots[11].endTime, '20:55');
+      expect(slots[9].startTime, '16:55');
+      expect(slots[9].endTime, '17:40');
+      expect(slots[10].section, 11);
+      expect(slots[10].startTime, '18:30');
+      expect(slots[10].endTime, '19:15');
+      expect(slots[12].section, 13);
+      expect(slots[12].startTime, '20:10');
+      expect(slots[12].endTime, '20:55');
+      expect(slots[13].section, 14);
+      expect(slots[13].startTime, '21:00');
+      expect(slots[13].endTime, '21:45');
     });
   });
 }

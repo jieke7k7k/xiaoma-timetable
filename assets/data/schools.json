@@ -1355,18 +1355,28 @@
    },
    {
     "section": 10,
+    "startTime": "16:55",
+    "endTime": "17:40"
+   },
+   {
+    "section": 11,
     "startTime": "18:30",
     "endTime": "19:15"
    },
    {
-    "section": 11,
+    "section": 12,
     "startTime": "19:20",
     "endTime": "20:05"
    },
    {
-    "section": 12,
+    "section": 13,
     "startTime": "20:10",
     "endTime": "20:55"
+   },
+   {
+    "section": 14,
+    "startTime": "21:00",
+    "endTime": "21:45"
    }
   ]
  },
