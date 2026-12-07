@@ -44,6 +44,7 @@ class _SemesterSlotsRow {
 class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
   List<_SemesterSlotsRow>? _rows;
   bool _applying = false;
+  bool _loadError = false;
 
   @override
   void initState() {
@@ -52,27 +53,47 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
   }
 
   Future<void> _load() async {
-    final semesters = await Dao.instance.getAllSemesters();
-    final current = await Dao.instance.getCurrentSemester();
-    final rows = <_SemesterSlotsRow>[];
-    for (final s in semesters) {
-      final stored = await Dao.instance.getTimeSlots(semesterId: s.id!);
-      rows.add(
-        _SemesterSlotsRow(
-          semester: s,
-          slots: stored.isNotEmpty ? stored : [...defaultTimeSlots],
-          hasStored: stored.isNotEmpty,
-        ),
-      );
+    try {
+      final semesters = await Dao.instance.getAllSemesters();
+      final current = await Dao.instance.getCurrentSemester();
+      // 各学期作息并发读，不逐个串行等。
+      final storedList = await Future.wait([
+        for (final s in semesters)
+          Dao.instance.getTimeSlots(semesterId: s.id!),
+      ]);
+      final rows = <_SemesterSlotsRow>[
+        for (var i = 0; i < semesters.length; i++)
+          _SemesterSlotsRow(
+            semester: semesters[i],
+            slots: storedList[i].isNotEmpty
+                ? storedList[i]
+                : [...defaultTimeSlots],
+            hasStored: storedList[i].isNotEmpty,
+          ),
+      ];
+      // 当前学期置顶，其余按 id 升序。
+      rows.sort((a, b) {
+        final aCur = a.semester.id == current?.id;
+        final bCur = b.semester.id == current?.id;
+        if (aCur != bCur) return aCur ? -1 : 1;
+        return a.semester.id!.compareTo(b.semester.id!);
+      });
+      if (mounted) {
+        setState(() {
+          _rows = rows;
+          _loadError = false;
+        });
+      }
+    } catch (_) {
+      // 加载失败不表现成空作息：首屏给错误态与重试，刷新失败给提示。
+      if (!mounted) return;
+      setState(() => _loadError = true);
+      if (_rows != null && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('刷新作息失败，请重试')),
+        );
+      }
     }
-    // 当前学期置顶，其余按 id 升序。
-    rows.sort((a, b) {
-      final aCur = a.semester.id == current?.id;
-      final bCur = b.semester.id == current?.id;
-      if (aCur != bCur) return aCur ? -1 : 1;
-      return a.semester.id!.compareTo(b.semester.id!);
-    });
-    if (mounted) setState(() => _rows = rows);
   }
 
   @override
@@ -83,7 +104,25 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('管理各课表作息')),
       body: rows == null
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(
+              child: _loadError
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('作息加载失败'),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: () {
+                            // 先回 spinner 再读库，否则界面停在错误卡片上、像按钮没反应。
+                            setState(() => _loadError = false);
+                            _load();
+                          },
+                          child: const Text('重试'),
+                        ),
+                      ],
+                    )
+                  : const CircularProgressIndicator(),
+            )
           : ListView(
               padding: const EdgeInsets.symmetric(vertical: AppSpacing.m),
               children: [
@@ -165,6 +204,7 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
         ],
       ),
       onTap: () async {
+        if (_applying) return;
         AppHaptics.tap();
         await Navigator.of(context).push(
           MaterialPageRoute(
@@ -213,7 +253,8 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
         targetCourses.where((c) => c.endSection > newCount).toList();
     if (!context.mounted) return;
     final message = StringBuffer(
-      '「${target.semester.name}」原有作息将被覆盖，改为共 $newCount 节'
+      '把「${source.semester.name}」的作息套用到「${target.semester.name}」：'
+      '目标原有作息将被覆盖，改为共 $newCount 节'
       '（${source.slots.first.startTime}–${source.slots.last.endTime}）。',
     );
     if (overLimit.isNotEmpty) {

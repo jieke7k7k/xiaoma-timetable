@@ -473,11 +473,17 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
       state = AsyncData(plan.newSlots);
       await _applySegmentShift(plan);
       // 课程与调课被改动，两个 provider 的 state 已过期，重读。
-      await ref.read(coursesProvider.notifier).reload();
-      await ref.read(courseOverridesProvider.notifier).reload();
+      // 删节本身已落库：重读失败只影响页面刷新，不应误报「删除失败」。
+      try {
+        await ref.read(coursesProvider.notifier).reload();
+        await ref.read(courseOverridesProvider.notifier).reload();
+      } catch (_) {
+        // 下次打开页面时会重读，忽略本次刷新失败。
+      }
     }
-    // 作息变了 → 统一联动（见类注释）
-    _notifyDataChanged();
+    // 作息变了 → 统一联动（见类注释）；只在当前学期时联动——
+    // 改别学期的作息不影响当前学期的提醒、常驻通知与小组件。
+    if (isCurrent) _notifyDataChanged();
     return plan;
   }
 
@@ -514,7 +520,10 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
     required int sourceSemesterId,
     required int targetSemesterId,
   }) async {
-    if (state.hasError) return;
+    // 作息数据加载失败时不能静默返回：调用方会提示「已套用」，实际没写库。
+    if (state.hasError) {
+      throw StateError('套用作息失败：作息数据加载失败');
+    }
 
     final sourceSlots = [
       ...await Dao.instance
@@ -537,8 +546,8 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
     if (targetSemesterId == _currentSemesterId()) {
       state = AsyncData([...sourceSlots]);
     }
-    // 作息变了 → 统一联动（见类注释）
-    _notifyDataChanged();
+    // 作息变了 → 统一联动（见类注释）；目标不是当前学期时不联动。
+    if (targetSemesterId == _currentSemesterId()) _notifyDataChanged();
   }
 
   /// 一键套用常用大节时间（1-2 节 09:40-12:00，3-4 节 14:00-16:20）

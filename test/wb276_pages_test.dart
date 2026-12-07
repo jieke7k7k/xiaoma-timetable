@@ -299,6 +299,13 @@ void main() {
         (courses.single.startSection, courses.single.endSection),
         (7, 8),
       );
+      // 收尾：先给真实异步窗口，让删节联动（提醒重排在等 sqflite 事务锁，
+      // sqflite 会给它挂 10 秒超时 Timer）彻底排空；再卸树推时钟。
+      // 只 pump 不给 runAsync 窗口的话，FFI 查询完不成、Timer 一直挂着，
+      // teardown 报「A Timer is still pending」。
+      await drainAsync(tester, rounds: 10);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
     });
 
     testWidgets('没课的节：左滑直接删，不弹窗', (tester) async {

@@ -153,15 +153,17 @@ SectionRemovalPlan planSectionRemoval({
 /// - 删第 N 节时，若 N <= 分段点，分段点减 1（带子贴着同一条时间边界走）；
 ///   N > 分段点时分段点不动。
 /// - 午间点下限 1；减完后分段点 >= 删后总节数时，钳到「删后总节数 - 1」。
-/// - 钳完后若晚间点 <= 午间点（下午段被整段删空），晚间点抬到午间点 + 1
-///   （空晚间段，显示上与「晚间在最后一节之后」等价，分段设置午间点 <
-///   晚间点的不变式不被破坏）。
+/// - 钳完后若晚间点 <= 午间点（下午段被整段删空），晚间点抬到午间点 + 1；
+///   若抬完越界（午间点已被钳到总节数 - 1），晚间点落回总节数 - 1、
+///   午间点让一位，午间点 < 晚间点 <= 总节数 - 1 仍成立。
+/// - 调用方保证删后至少剩 3 节（实际流程最少剩 4 节，见 planSectionRemoval）。
 ({int lunch, int dinner}) shiftSegmentsAfterRemoval({
   required int removedSection,
   required int lunchAfterSection,
   required int dinnerAfterSection,
   required int newSectionCount,
 }) {
+  assert(newSectionCount >= 3, '删节后至少剩 3 节（实际最少 4 节）');
   var lunch =
       removedSection <= lunchAfterSection ? lunchAfterSection - 1 : lunchAfterSection;
   var dinner = removedSection <= dinnerAfterSection
@@ -171,6 +173,14 @@ SectionRemovalPlan planSectionRemoval({
   final maxPoint = newSectionCount - 1 < 1 ? 1 : newSectionCount - 1;
   if (lunch > maxPoint) lunch = maxPoint;
   if (dinner > maxPoint) dinner = maxPoint;
-  if (dinner <= lunch) dinner = lunch + 1;
+  if (dinner <= lunch) {
+    dinner = lunch + 1;
+    if (dinner > maxPoint) {
+      // 午间点已被钳到 maxPoint，晚间点再抬就越界：晚间点落回
+      // maxPoint、午间点让一位（最少 4 节，maxPoint >= 3，午间点 >= 2）。
+      dinner = maxPoint;
+      lunch = maxPoint - 1;
+    }
+  }
   return (lunch: lunch, dinner: dinner);
 }

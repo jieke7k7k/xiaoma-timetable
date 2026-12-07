@@ -44,6 +44,7 @@ class _TimeSettingsPageState extends ConsumerState<TimeSettingsPage> {
   List<Course>? _targetCourses;
   Semester? _targetSemester;
   bool _targetLoading = false;
+  bool _targetError = false;
 
   /// 删节进行中的逻辑锁：时间块与左滑都不响应（不触发 setState，
   /// 避免 Dismissible 滑走动画中途被重建打断）。
@@ -62,7 +63,10 @@ class _TimeSettingsPageState extends ConsumerState<TimeSettingsPage> {
 
   Future<void> _loadTarget() async {
     final id = widget.semesterId!;
-    setState(() => _targetLoading = true);
+    setState(() {
+      _targetLoading = true;
+      _targetError = false;
+    });
     try {
       final slots = await Dao.instance.getTimeSlotsOrDefault(semesterId: id);
 
@@ -85,7 +89,13 @@ class _TimeSettingsPageState extends ConsumerState<TimeSettingsPage> {
         _targetLoading = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _targetLoading = false);
+      // 加载失败不表现成空作息（0 节）：给错误态与重试。
+      if (mounted) {
+        setState(() {
+          _targetLoading = false;
+          _targetError = true;
+        });
+      }
     }
   }
 
@@ -109,12 +119,15 @@ class _TimeSettingsPageState extends ConsumerState<TimeSettingsPage> {
         .toList();
     final evening = slots.where((s) => s.section > dinner).toList();
 
-    // WB_SPEC_276 §3.2：目标学期有课超出作息节数时，顶部提示（点进去看是哪几门）。
-    final overLimit = _isTarget
-        ? (_targetCourses ?? const <Course>[])
-            .where((c) => c.endSection > slots.length)
-            .toList()
-        : const <Course>[];
+    // WB_SPEC_276 §3.2：有课超出作息节数时，顶部提示（点进去看是哪几门）。
+    // 当前学期模式也要算：套用目标是当前学期时，提示就出现在这页。
+    final currentCourses =
+        ref.watch(coursesProvider).valueOrNull ?? const <Course>[];
+    final overLimit = (_isTarget
+            ? (_targetCourses ?? const <Course>[])
+            : currentCourses)
+        .where((c) => c.endSection > slots.length)
+        .toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -124,10 +137,24 @@ class _TimeSettingsPageState extends ConsumerState<TimeSettingsPage> {
       ),
       body: _isTarget && _targetLoading
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
+          : _isTarget && _targetError && _targetSlots == null
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('作息加载失败'),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: _loadTarget,
+                        child: const Text('重试'),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView(
               padding: const EdgeInsets.symmetric(vertical: AppSpacing.m),
               children: [
-                if (_isTarget && overLimit.isNotEmpty)
+                if (overLimit.isNotEmpty)
                   _buildOverLimitBanner(overLimit, slots.length),
                 if (!_isTarget)
                   // §5 / WB_SPEC_236 §6：2 行入口，各 56dp，标题左、右端当前值 + ›
@@ -324,7 +351,8 @@ class _TimeSettingsPageState extends ConsumerState<TimeSettingsPage> {
 
   Future<void> _addSection() async {
     if (_busy) return;
-    _busy = true;
+    // 加锁要 setState：「增加一节」按钮按 _busy 置灰，锁的状态要反映到按钮上。
+    setState(() => _busy = true);
     try {
       await ref
           .read(timeSlotsProvider.notifier)
@@ -336,7 +364,7 @@ class _TimeSettingsPageState extends ConsumerState<TimeSettingsPage> {
             .showSnackBar(SnackBar(content: Text('增加失败：$e')));
       }
     } finally {
-      _busy = false;
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -498,51 +526,70 @@ class _TimeSettingsPageState extends ConsumerState<TimeSettingsPage> {
   /// 的节数、跨节课数、将被删除的课程名（逐个点名）与调课记录影响。
   Future<bool> _confirmDeleteSection(int section) async {
     if (_busy) return false;
-    final plan = await ref
-        .read(timeSlotsProvider.notifier)
-        .previewRemoveSection(section, semesterId: widget.semesterId);
-    if (plan == null) return false;
-    if (!plan.hasAffectedCourse) return true;
-    if (!mounted) return false;
-    final totalSections = plan.newSlots.length + 1;
-    final message = StringBuffer();
-    if (section < totalSections) {
-      message.writeln(
-        '第 ${section + 1}–$totalSections 节往前顺一位（共 ${totalSections - section} 节）。',
-      );
-    }
-    if (plan.shiftedCourseCount > 0) {
-      message.writeln('${plan.shiftedCourseCount} 门课往前挪一节（上课时间不变）。');
-    }
-    if (plan.spanningCourseCount > 0) {
-      message.writeln('${plan.spanningCourseCount} 门课少掉第 $section 节。');
-    }
-    if (plan.deletedCourses.isNotEmpty) {
-      message.writeln('以下课程将被删除：');
-      for (final c in plan.deletedCourses) {
-        message.writeln('· ${c.name}');
+    // 确认到落库整段加锁：防止确认等待期间「增加一节」等改动插进来，
+    // 导致 onDismissed 时 _deleteSection 被 _busy 挡住、行还留在树里
+    // （已滑走的 Dismissible 还在树里会抛错）。锁交接给 _deleteSection，
+    // 由它的 finally 放；本方法内任何提前返回（预演失败、未挂载、取消、
+    // 预演或弹窗抛错）都在 finally 里放锁，不留卡死。
+    _busy = true;
+    var handedOff = false;
+    try {
+      final plan = await ref
+          .read(timeSlotsProvider.notifier)
+          .previewRemoveSection(section, semesterId: widget.semesterId);
+      if (plan == null) return false;
+      // 没课受影响、但有调课记录要调或要删时也要弹窗，不能静默删调课记录。
+      if (!plan.hasAffectedCourse &&
+          plan.updatedOverrides.isEmpty &&
+          plan.deletedOverrides.isEmpty) {
+        handedOff = true;
+        return true;
       }
-    }
-    if (plan.updatedOverrides.isNotEmpty ||
-        plan.deletedOverrides.isNotEmpty) {
-      message.writeln(
-        '另有 ${plan.updatedOverrides.length} 条调课记录随之调整，'
-        '${plan.deletedOverrides.length} 条删除。',
+      if (!mounted) return false;
+      final totalSections = plan.newSlots.length + 1;
+      final message = StringBuffer();
+      if (section < totalSections) {
+        message.writeln(
+          '第 ${section + 1}–$totalSections 节往前顺一位（共 ${totalSections - section} 节）。',
+        );
+      }
+      if (plan.shiftedCourseCount > 0) {
+        message.writeln('${plan.shiftedCourseCount} 门课往前挪一节（上课时间不变）。');
+      }
+      if (plan.spanningCourseCount > 0) {
+        message.writeln('${plan.spanningCourseCount} 门课少掉第 $section 节。');
+      }
+      if (plan.deletedCourses.isNotEmpty) {
+        message.writeln('以下课程将被删除：');
+        for (final c in plan.deletedCourses) {
+          message.writeln('· ${c.name}');
+        }
+      }
+      if (plan.updatedOverrides.isNotEmpty ||
+          plan.deletedOverrides.isNotEmpty) {
+        message.writeln(
+          '另有 ${plan.updatedOverrides.length} 条调课记录随之调整，'
+          '${plan.deletedOverrides.length} 条删除。',
+        );
+      }
+      final ok = await showAppConfirmDialog(
+        context,
+        title: '删除第 $section 节',
+        message: message.toString().trimRight(),
+        confirmLabel: '确定删除',
+        destructive: true,
       );
+      if (ok == true) handedOff = true;
+      return ok == true;
+    } finally {
+      if (!handedOff) _busy = false;
     }
-    final ok = await showAppConfirmDialog(
-      context,
-      title: '删除第 $section 节',
-      message: message.toString().trimRight(),
-      confirmLabel: '确定删除',
-      destructive: true,
-    );
-    return ok == true;
   }
 
   Future<void> _deleteSection(int section) async {
-    if (_busy) return;
-    _busy = true;
+    // 锁由 _confirmDeleteSection 持有（本方法只从 onDismissed 调）；
+    // 这里不再重复加锁，finally 里放锁。
+    assert(_busy, '_deleteSection 须由 _confirmDeleteSection 持锁后调用');
     // 同步乐观移除：下一帧重建时行已不在树里，Dismissible 不报错。
     setState(() => _dismissedSections.add(section));
     try {

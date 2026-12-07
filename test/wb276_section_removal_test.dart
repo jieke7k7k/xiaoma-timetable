@@ -302,6 +302,26 @@ void main() {
       );
       expect((r.lunch, r.dinner), (5, 6));
     });
+
+    test('删到只剩 4 节且午间点被钳住：晚间点不越界，午间点让一位', () {
+      final r = shiftSegmentsAfterRemoval(
+        removedSection: 5,
+        lunchAfterSection: 4,
+        dinnerAfterSection: 5,
+        newSectionCount: 4,
+      );
+      expect((r.lunch, r.dinner), (2, 3));
+    });
+
+    test('删到只剩 5 节且午间点被钳住：晚间点不越界，午间点让一位', () {
+      final r = shiftSegmentsAfterRemoval(
+        removedSection: 6,
+        lunchAfterSection: 5,
+        dinnerAfterSection: 5,
+        newSectionCount: 5,
+      );
+      expect((r.lunch, r.dinner), (3, 4));
+    });
   });
 
   /// WB_SPEC_276 §4：删节后提醒时间跟上新节次（常驻通知与提醒都走同一份

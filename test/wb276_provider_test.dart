@@ -276,6 +276,33 @@ void main() {
       expect(stored[6].startTime, '15:40');
       expect(stored[6].endTime, '16:20');
     });
+
+    test('目标学期无落库作息：updateSlot 改单节时间，先整份落库默认作息', () async {
+      final id2 = await Dao.instance.insertSemester(
+        const Semester(name: '新学期', startDate: '2026-09-07'),
+      );
+      // 学期 2 不写任何作息：显示层是默认 13 节。
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await container.read(timeSlotsProvider.notifier).updateSlot(
+            const TimeSlot(
+              section: 3,
+              startTime: '10:00',
+              endTime: '10:45',
+            ),
+            semesterId: id2,
+          );
+      final stored = await Dao.instance.getTimeSlots(semesterId: id2);
+      // 整份默认 13 节都在，只有第 3 节时间变了。
+      expect(stored.length, 13);
+      expect(stored[2].startTime, '10:00');
+      expect(stored[2].endTime, '10:45');
+      expect(stored[0].startTime, '08:00');
+      expect(stored[1].startTime, '08:50');
+      expect(stored[3].startTime, '10:30');
+      // 当前学期 state 不动（仍是默认 13 节）。
+      expect((await container.read(timeSlotsProvider.future)).length, 13);
+    });
   });
 
   group('applySlotsFromSemester 套用', () {
@@ -301,6 +328,11 @@ void main() {
       expect(target.length, 14);
       expect(target.first.startTime, '08:00');
       expect(target.last.startTime, '21:00');
+      // 源学期作息保持不变（套用不能串写源学期）。
+      final source = await Dao.instance.getTimeSlots(semesterId: idA);
+      expect(source.length, 14);
+      expect(source.first.startTime, '08:00');
+      expect(source.last.startTime, '21:00');
     });
 
     test('源学期无落库作息：套用整份默认作息', () async {
