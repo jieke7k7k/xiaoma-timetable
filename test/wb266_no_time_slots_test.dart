@@ -48,7 +48,7 @@ void main() {
     await Dao.instance.setCurrentSemester(id);
     target = (await Dao.instance.getCurrentSemester())!;
     for (final s in baseSlots) {
-      await Dao.instance.updateTimeSlot(s);
+      await Dao.instance.updateTimeSlot(s, semesterId: id);
     }
   });
 
@@ -135,9 +135,18 @@ void main() {
     await waitForText(tester, '发现作息时间不同');
 
     await tester.tap(find.text('切换为该校作息'));
+    // WB_SPEC_275：写库是异步的（弹窗关闭后才落库），轮询等第一节写成 45 分钟
+    // 作息再断言，避免点完立刻读库读到旧值（原测试的时序竞态）。
+    List<TimeSlot>? after;
+    for (var i = 0; i < 50; i++) {
+      after = await tester.runAsync(
+        () => Dao.instance.getTimeSlots(semesterId: target.id!),
+      );
+      if (after!.any((s) => s.section == 1 && s.endTime == '08:45')) break;
+      await tester.pump(const Duration(milliseconds: 100));
+    }
 
     // 45 分钟默认作息已写库
-    final after = await tester.runAsync(() => Dao.instance.getTimeSlots());
     final first = after!.firstWhere((s) => s.section == 1);
     expect(first.endTime, '08:45');
     final second = after.firstWhere((s) => s.section == 2);

@@ -112,6 +112,10 @@ class WebScheduleParser {
     r'[（(]?\s*(\d+)\s*[-~–—]\s*(\d+)\s*节\s*[)）]?',
   );
   static final _sectionSingleRe = RegExp(r'第\s*(\d+)\s*节');
+  // WB_SPEC_274：课程详情里的时间段（HH:mm-HH:mm），用于按时间推算节次。
+  static final _courseTimeRangeRe = RegExp(
+    r'(\d{1,2})\s*[:：]\s*(\d{2})\s*[-~～–—]\s*(\d{1,2})\s*[:：]\s*(\d{2})',
+  );
   static WebScheduleResult parse(
     Map<String, dynamic> payload, {
     required int semesterId,
@@ -122,6 +126,8 @@ class WebScheduleParser {
     final errors = <String>[];
     var cellsScanned = 0;
     final seen = <String>{};
+    // WB_SPEC_274：与 courses 一一对应的来源详情文本（供时间推算后处理用）。
+    final courseDetailTexts = <String>[];
     // §8：逐行行首标签文本（节次栏），解析完统一抽每节起止时间
     final sectionColumnTexts = <String>[];
     // §10：松散来源（独立节次时间表、页面全文），主表没读到时间时兜底
@@ -216,7 +222,10 @@ class WebScheduleParser {
             }
             final key =
                 '${course.name}|${course.dayOfWeek}|${course.startSection}|${course.endSection}|${course.weeks}';
-            if (seen.add(key)) courses.add(course);
+            if (seen.add(key)) {
+              courses.add(course);
+              courseDetailTexts.add(b.details.join(' '));
+            }
           }
         });
       }
@@ -232,6 +241,39 @@ class WebScheduleParser {
       TimeSlotsChecker.extractFromSectionTexts(sectionColumnTexts),
       TimeSlotsChecker.extractFromLooseTexts(looseTexts),
     );
+    // WB_SPEC_274：按时间推算节次（后处理）。
+    // 详情文本里有时间段、且没有显式节次 "(N-M节)" 的课，用时间段对照作息表
+    // 重算起止节次（覆盖行标签兜底的结果）；显式节次优先，不动。
+    if (extractedTimeSlots.isNotEmpty) {
+      for (var i = 0; i < courses.length; i++) {
+        final detailText = courseDetailTexts[i];
+        if (_sectionRe.hasMatch(detailText.replaceAll('周', '')) &&
+            detailText.contains('节')) {
+          continue;
+        }
+        final tm = _courseTimeRangeRe.firstMatch(detailText);
+        if (tm == null) continue;
+        final startTime =
+            '${tm.group(1)!.padLeft(2, '0')}:${tm.group(2)!}';
+        final endTime =
+            '${tm.group(3)!.padLeft(2, '0')}:${tm.group(4)!}';
+        final inferred = inferSectionsFromTimeRange(
+          startTime,
+          endTime,
+          extractedTimeSlots,
+        );
+        if (inferred == null) continue;
+        final course = courses[i];
+        if (course.startSection == inferred.startSection &&
+            course.endSection == inferred.endSection) {
+          continue;
+        }
+        courses[i] = course.copyWith(
+          startSection: inferred.startSection,
+          endSection: inferred.endSection,
+        );
+      }
+    }
     // B25①：title 抽不到当前周时回退扫描页面全文 allText
     final detectedCurrentWeek =
         TermStartDateHelper.extractCurrentWeekFromText(

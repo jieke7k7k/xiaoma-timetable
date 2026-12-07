@@ -32,8 +32,14 @@ void main() {
           Semester(id: 2, name: '大三下', startDate: '2027-03-01', totalWeeks: 18),
         ],
         timeSlots: const [
-          TimeSlot(section: 1, startTime: '08:00', endTime: '08:45'),
-          TimeSlot(section: 2, startTime: '08:55', endTime: '09:40'),
+          (
+            semesterId: 1,
+            slot: TimeSlot(section: 1, startTime: '08:00', endTime: '08:45'),
+          ),
+          (
+            semesterId: 1,
+            slot: TimeSlot(section: 2, startTime: '08:55', endTime: '09:40'),
+          ),
         ],
         courses: const [
           Course(
@@ -75,7 +81,7 @@ void main() {
       expect(s1.isCurrent, isTrue);
 
       expect(data.timeSlots.length, 2);
-      expect(data.timeSlots.first.startTime, '08:00');
+      expect(data.timeSlots.first.slot.startTime, '08:00');
 
       final c = data.courses.single;
       expect(c.name, '高等数学');
@@ -245,7 +251,7 @@ void main() {
           Note(id: 5, date: '2026-10-23', content: '交作业', createdAt: 123),
         ],
       );
-      expect(json['version'], 3);
+      expect(json['version'], 4);
       final data = BackupCodec.decode(jsonEncode(json));
       expect(data.notes.length, 1);
       expect(data.notes.single.date, '2026-10-23');

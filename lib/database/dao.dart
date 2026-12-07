@@ -135,25 +135,63 @@ class Dao {
 
   // ---------- 节次时间 ----------
 
-  Future<List<TimeSlot>> getTimeSlots() => _guard('读取节次时间', () async {
+  /// WB_SPEC_275：按学期读作息。某学期没有记录时返回空列表，
+  /// 由调用方按"预设/默认"兜底，不在这里静默写默认。
+  Future<List<TimeSlot>> getTimeSlots({
+    required int semesterId,
+  }) => _guard('读取节次时间', () async {
     final db = await _db;
-    final rows = await db.query('time_slots', orderBy: 'section ASC');
+    final rows = await db.query(
+      'time_slots',
+      where: 'semesterId = ?',
+      whereArgs: [semesterId],
+      orderBy: 'section ASC',
+    );
     return rows.map(TimeSlot.fromMap).toList();
   });
+
+  /// WB_SPEC_275：备份用：读出全部学期的作息（带 semesterId）。
+  Future<List<({int semesterId, TimeSlot slot})>> getAllTimeSlots() =>
+      _guard('读取全部节次时间', () async {
+        final db = await _db;
+        final rows = await db.query(
+          'time_slots',
+          orderBy: 'semesterId ASC, section ASC',
+        );
+        return [
+          for (final row in rows)
+            (
+              semesterId: row['semesterId'] as int,
+              slot: TimeSlot.fromMap(row),
+            ),
+        ];
+      });
 
   /// 保存节次时间：已有节次则更新，没有则插入。
   /// 导入校准可能扩出新节次（如第 13 节），纯 update 会静默丢弃，
   /// 故用 insert + replace 主键冲突策略实现 upsert。
-  Future<void> deleteTimeSlot(int section, {DatabaseExecutor? txn}) => _guard('删除节次时间', () async {
+  Future<void> deleteTimeSlot(
+    int section, {
+    required int semesterId,
+    DatabaseExecutor? txn,
+  }) => _guard('删除节次时间', () async {
     final db = txn ?? await _db;
-    await db.delete('time_slots', where: 'section = ?', whereArgs: [section]);
+    await db.delete(
+      'time_slots',
+      where: 'semesterId = ? AND section = ?',
+      whereArgs: [semesterId, section],
+    );
   });
 
-  Future<void> updateTimeSlot(TimeSlot slot, {DatabaseExecutor? txn}) => _guard('保存节次时间', () async {
+  Future<void> updateTimeSlot(
+    TimeSlot slot, {
+    required int semesterId,
+    DatabaseExecutor? txn,
+  }) => _guard('保存节次时间', () async {
     final db = txn ?? await _db;
     await db.insert(
       'time_slots',
-      slot.toMap(),
+      {...slot.toMap(), 'semesterId': semesterId},
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
   });

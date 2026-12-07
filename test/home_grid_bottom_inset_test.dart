@@ -9,6 +9,7 @@ import 'package:xiaoma_timetable/database/dao.dart';
 import 'package:xiaoma_timetable/database/db_helper.dart';
 import 'package:xiaoma_timetable/main.dart';
 import 'package:xiaoma_timetable/models/semester.dart';
+import 'package:xiaoma_timetable/models/time_slot.dart';
 import 'package:xiaoma_timetable/models/ui_settings.dart';
 import 'package:xiaoma_timetable/providers/providers.dart';
 import 'package:xiaoma_timetable/ui/bottom_bar_metrics.dart';
@@ -187,7 +188,10 @@ void main() {
   /// 直接 await 会把用例挂死。
   Future<int> lastSection(WidgetTester tester) async {
     final last = await tester.runAsync<int>(() async {
-      final slots = await Dao.instance.getTimeSlots();
+      final semester = await Dao.instance.getCurrentSemester();
+      final slots = semester == null
+          ? const <TimeSlot>[]
+          : await Dao.instance.getTimeSlots(semesterId: semester.id!);
       return slots.map((s) => s.section).reduce((a, b) => a > b ? a : b);
     });
     return last ?? 0;

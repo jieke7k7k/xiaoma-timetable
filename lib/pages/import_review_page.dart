@@ -192,6 +192,16 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     _schedulePreviewFuture = _prepareSchedulePreview();
   }
 
+  /// WB_SPEC_275：读目标学期的作息；目标学期没存过作息时，回退到当前学期的
+  /// 作息当参照（与旧全局行为一致），避免新学期导入时无参照可比。
+  Future<List<TimeSlot>> _targetSlots() async {
+    final target = await Dao.instance.getTimeSlots(
+      semesterId: widget.targetSemester.id!,
+    );
+    if (target.isNotEmpty) return target;
+    return ref.read(timeSlotsProvider.future);
+  }
+
   /// 进页时做纯计算预演：直接调已是纯函数的 [SlotCalibrator.calibrate]，
   /// 只算结果与 diff，不写 Dao、不写回 provider（坑点 ①）。calibrate 本身
   /// 不改入参，无需拆「预演 + 落盘」两步；只有用户确认导入且选中
@@ -200,7 +210,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     // 图片/PDF 路径 timeBlocks 为空：完全隐藏卡片（3.4）
     if (widget.timeBlocks.isEmpty) return;
     try {
-      final currentSlots = await ref.read(timeSlotsProvider.future);
+      final currentSlots = await _targetSlots();
       final newSlots =
           SlotCalibrator.calibrate(currentSlots, widget.timeBlocks);
       final change = _previewScheduleChange(currentSlots, newSlots);
@@ -420,9 +430,11 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
           _scheduleChoice == _ScheduleChoice.useFile &&
           _previewChangedSlots.isNotEmpty) {
         try {
-          await ref
-              .read(timeSlotsProvider.notifier)
-              .updateSlotsBatch(_previewChangedSlots, notify: false);
+          await ref.read(timeSlotsProvider.notifier).updateSlotsBatch(
+                _previewChangedSlots,
+                notify: false,
+                semesterId: widget.targetSemester.id!,
+              );
           syncedSections = _previewChangedSlots.length;
         } catch (e) {
           debugPrint('作息时间校准失败：$e');
@@ -544,7 +556,10 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
         if (changedSections.contains(slot.section)) slot,
     ];
     if (toWrite.isNotEmpty) {
-      await ref.read(timeSlotsProvider.notifier).updateSlotsBatch(toWrite);
+      await ref.read(timeSlotsProvider.notifier).updateSlotsBatch(
+            toWrite,
+            semesterId: widget.targetSemester.id!,
+          );
     }
     // 仅当推算出明显午间/晚间空档时同步更新带子；无明显空档时保持原样
     if (compare.breakBands.hasLunch || compare.breakBands.hasDinner) {
@@ -578,7 +593,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
         : preferred;
     if (incoming == null || incoming.isEmpty) return false;
 
-    final currentSlots = await ref.read(timeSlotsProvider.future);
+    final currentSlots = await _targetSlots();
     final compare = TimeSlotsChecker.compare(
       current: currentSlots,
       incoming: incoming,

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
+import '../database/dao.dart';
 import '../main.dart';
 import '../models/course.dart';
 import '../models/semester.dart';
@@ -380,7 +381,11 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       );
       if (files.isEmpty || files.first.path == null) return;
       final content = await File(files.first.path!).readAsString();
-      final slots = ref.read(timeSlotsProvider).value ?? [];
+      // WB_SPEC_275：ICS 用目标学期的作息；目标学期没存过时回退到当前学期。
+      var slots = await Dao.instance.getTimeSlots(semesterId: target.id!);
+      if (slots.isEmpty) {
+        slots = ref.read(timeSlotsProvider).value ?? [];
+      }
       final parsed = IcsParser.parse(
         content,
         semesterStart: target.startDateParsed,

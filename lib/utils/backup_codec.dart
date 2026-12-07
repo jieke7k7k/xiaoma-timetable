@@ -56,7 +56,7 @@ class BackupCodec {
   /// 并在 [decode] 里为旧版本写兼容分支。
   ///
   /// v3（2.0.0）：新增 notes 段（备注进备份）。
-  static const int backupVersion = 3;
+  static const int backupVersion = 4;
 
   /// 备份文件归属标记（信息性字段，version 才是格式判断依据）
   static const String appTag = 'simple_timetable';
@@ -78,7 +78,7 @@ class BackupCodec {
   /// 见类注释）。
   static Map<String, dynamic> encode({
     required List<Semester> semesters,
-    required List<TimeSlot> timeSlots,
+    required List<({int semesterId, TimeSlot slot})> timeSlots,
     required List<Course> courses,
     required List<CourseOverride> overrides,
     required Map<String, String> settings,
@@ -91,7 +91,10 @@ class BackupCodec {
         'version': backupVersion,
         'exportedAt': (now ?? DateTime.now()).toIso8601String(),
         'semesters': [for (final s in semesters) s.toMap()],
-        'timeSlots': [for (final t in timeSlots) t.toMap()],
+        'timeSlots': [
+          for (final e in timeSlots)
+            {...e.slot.toMap(), 'semesterId': e.semesterId},
+        ],
         'courses': [for (final c in courses) c.toMap()],
         'courseOverrides': [for (final o in overrides) o.toMap()],
         'appSettings': settings,
@@ -173,16 +176,29 @@ class BackupCodec {
     ];
 
     final semesterIds = fixedSemesters.map((s) => s.id!).toSet();
-    final seenSections = <int>{};
-    final timeSlots = _parseList<TimeSlot>(root['timeSlots'], '节次时间', (m) {
+    // WB_SPEC_275：分学期作息，重复校验按 (semesterId, section) 计；
+    // v3 旧备份没有 semesterId 字段，统一归到备份里的当前学期名下。
+    final currentSemesterId = fixedSemesters
+        .firstWhere((s) => s.isCurrent, orElse: () => fixedSemesters.first)
+        .id!;
+    final seenSections = <({int semesterId, int section})>{};
+    final timeSlots =
+        _parseList<({int semesterId, TimeSlot slot})>(
+            root['timeSlots'], '节次时间', (m) {
       final t = TimeSlot.fromMap(m);
       if (t.section <= 0) {
         throw '节次编号（${t.section}）必须大于 0';
       }
-      if (!seenSections.add(t.section)) {
-        throw '存在重复的节次编号（第 ${t.section} 节）';
+      final sid = m['semesterId'] is int
+          ? m['semesterId'] as int
+          : currentSemesterId;
+      if (!semesterIds.contains(sid)) {
+        throw '节次时间所属学期(id=$sid)在备份中不存在，文件可能不完整';
       }
-      return t;
+      if (!seenSections.add((semesterId: sid, section: t.section))) {
+        throw '存在重复的节次编号（学期 $sid 第 ${t.section} 节）';
+      }
+      return (semesterId: sid, slot: t);
     });
 
     // 课程：id 必须有且唯一（调课记录要靠它映射），所属学期必须存在
@@ -339,8 +355,13 @@ class BackupCodec {
         map['courseId'] = courseIdMap[o.courseId];
         await txn.insert('course_overrides', map);
       }
-      for (final t in data.timeSlots) {
-        await txn.insert('time_slots', t.toMap());
+      for (final e in data.timeSlots) {
+        final newSemesterId = semesterIdMap[e.semesterId];
+        if (newSemesterId == null) continue;
+        await txn.insert('time_slots', {
+          ...e.slot.toMap(),
+          'semesterId': newSemesterId,
+        });
       }
       for (final e in data.appSettings.entries) {
         await txn.insert('app_settings', {'key': e.key, 'value': e.value});
@@ -374,7 +395,8 @@ class BackupData {
   });
 
   final List<Semester> semesters;
-  final List<TimeSlot> timeSlots;
+  /// WB_SPEC_275：分学期作息，每条带所属学期 id。
+  final List<({int semesterId, TimeSlot slot})> timeSlots;
   final List<Course> courses;
   final List<CourseOverride> courseOverrides;
 

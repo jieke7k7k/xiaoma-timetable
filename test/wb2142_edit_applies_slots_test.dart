@@ -53,7 +53,7 @@ void main() {
     await Dao.instance.setCurrentSemester(id);
     target = (await Dao.instance.getCurrentSemester())!;
     for (final s in baseSlots) {
-      await Dao.instance.updateTimeSlot(s);
+      await Dao.instance.updateTimeSlot(s, semesterId: id);
     }
   });
 
@@ -136,7 +136,9 @@ void main() {
     await waitForText(tester, '作息时间页');
 
     // 读到的作息已写库（不是丢掉后让用户从旧作息手动改）
-    final after = await tester.runAsync(() => Dao.instance.getTimeSlots());
+    final after = await tester.runAsync(
+      () => Dao.instance.getTimeSlots(semesterId: target.id!),
+    );
     final first = after!.firstWhere((s) => s.section == 1);
     expect(first.endTime, '08:45');
     final second = after.firstWhere((s) => s.section == 2);

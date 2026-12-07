@@ -66,7 +66,7 @@ class WidgetService {
           : await Dao.instance.getCoursesBySemester(semester.id!);
       final List<TimeSlot> timeSlots = semester == null
           ? const <TimeSlot>[]
-          : await Dao.instance.getTimeSlots();
+          : await Dao.instance.getTimeSlots(semesterId: semester.id!);
       final List<CourseOverride> overrides = semester == null
           ? const <CourseOverride>[]
           : await Dao.instance.getOverridesBySemester(semester.id!);

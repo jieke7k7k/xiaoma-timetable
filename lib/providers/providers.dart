@@ -4,6 +4,7 @@ import 'package:flutter/material.dart' show ThemeMode, debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../database/dao.dart';
+import '../database/db_helper.dart';
 import '../models/course.dart';
 import '../models/course_override.dart';
 import '../models/menu_config.dart';
@@ -203,16 +204,51 @@ final semestersProvider =
 /// 2.16.1（C8）：改为统一走 [_notifyDataChanged]，同步重排上课提醒、重建
 /// 常驻通知与闹钟链，并并行刷新桌面小组件。
 class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
+  /// WB_SPEC_275：一个课表一个作息。build 依赖当前学期，切学期时自动重读。
+  /// 该学期还没存过作息时返回默认作息展示（不静默写库）；第一次改动作息时
+  /// 由改动方法先把整份默认作息落库（见 [_materializeIfEmpty]），避免只写
+  /// 一节后其余节次丢失。
   @override
-  Future<List<TimeSlot>> build() => Dao.instance.getTimeSlots();
+  Future<List<TimeSlot>> build() async {
+    final semester = await ref.watch(currentSemesterProvider.future);
+    final stored =
+        await Dao.instance.getTimeSlots(semesterId: semester.id!);
+    if (stored.isNotEmpty) return stored;
+    return defaultTimeSlots;
+  }
 
-  Future<void> updateSlot(TimeSlot slot) async {
+  /// 当前学期的 id（读不到时返回 null，调用方直接返回不写库）。
+  int? _currentSemesterId() =>
+      ref.read(currentSemesterProvider).valueOrNull?.id;
+
+  /// 若该学期库里还没有作息，先把当前内存里的作息（默认兜底）整份落库，
+  /// 再做单节修改；避免只写一节后该学期只剩一节、其余节次丢失。
+  Future<void> _materializeIfEmpty(
+    int semesterId,
+    List<TimeSlot> list,
+  ) async {
+    final stored = await Dao.instance.getTimeSlots(semesterId: semesterId);
+    if (stored.isNotEmpty) return;
+    await Dao.instance.runInTransaction((txn) async {
+      for (final slot in list) {
+        await Dao.instance.updateTimeSlot(slot, semesterId: semesterId, txn: txn);
+      }
+    });
+  }
+
+  Future<void> updateSlot(TimeSlot slot, {int? semesterId}) async {
     // L3（DeepSeek 264 复审）：数据加载失败时 state.value 为空，await future 会
     // 把原始异常抛给 UI（未捕获）；此时直接返回，错误页/重试是恢复路径。
     if (state.hasError) return;
 
+    final target = semesterId ?? _currentSemesterId();
+    if (target == null) return;
+    final isCurrent = target == _currentSemesterId();
     final list = state.value ?? await future;
-    await Dao.instance.updateTimeSlot(slot);
+    await _materializeIfEmpty(target, list);
+    await Dao.instance.updateTimeSlot(slot, semesterId: target);
+    // 目标不是当前学期时只写库，不动本 provider 的 state（它存的是当前学期的）。
+    if (!isCurrent) return;
     // 已有节次替换、没有的新增（导入校准扩出的新节次靠这条进状态）
     state = AsyncData(
       [
@@ -229,15 +265,22 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
   Future<void> updateSlotsBatch(
     List<TimeSlot> slots, {
     bool notify = true,
+    int? semesterId,
   }) async {
     if (state.hasError || slots.isEmpty) return;
 
+    final target = semesterId ?? _currentSemesterId();
+    if (target == null) return;
+    final isCurrent = target == _currentSemesterId();
     final list = state.value ?? await future;
+    await _materializeIfEmpty(target, list);
     await Dao.instance.runInTransaction((txn) async {
       for (final slot in slots) {
-        await Dao.instance.updateTimeSlot(slot, txn: txn);
+        await Dao.instance.updateTimeSlot(slot, semesterId: target, txn: txn);
       }
     });
+    // 目标不是当前学期时只写库，不动本 provider 的 state。
+    if (!isCurrent) return;
     final bySection = <int, TimeSlot>{
       for (final s in list) s.section: s,
       for (final s in slots) s.section: s,
@@ -280,7 +323,10 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
         endTime: _slotHm(end),
       );
     }
-    await Dao.instance.updateTimeSlot(next);
+    final semesterId = _currentSemesterId();
+    if (semesterId == null) return;
+    await _materializeIfEmpty(semesterId, list);
+    await Dao.instance.updateTimeSlot(next, semesterId: semesterId);
     state = AsyncData([...list, next]);
     // 作息变了 → 统一联动（见类注释）
     _notifyDataChanged();
@@ -317,7 +363,13 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
     final list = [...(state.value ?? await future)]
       ..sort((a, b) => a.section.compareTo(b.section));
     if (list.length <= 4) return;
-    await Dao.instance.deleteTimeSlot(list.last.section);
+    final semesterId = _currentSemesterId();
+    if (semesterId == null) return;
+    await _materializeIfEmpty(semesterId, list);
+    await Dao.instance.deleteTimeSlot(
+      list.last.section,
+      semesterId: semesterId,
+    );
     final rest = list.sublist(0, list.length - 1);
     state = AsyncData(rest);
     await _clampSegmentsToSectionCount(rest.length);
@@ -342,6 +394,9 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
     final current = [...(state.value ?? await future)]
       ..sort((a, b) => a.section.compareTo(b.section));
 
+    final semesterId = _currentSemesterId();
+    if (semesterId == null) return;
+    await _materializeIfEmpty(semesterId, current);
     await Dao.instance.runInTransaction((txn) async {
       for (final entry in preset.entries) {
         await Dao.instance.updateTimeSlot(
@@ -350,6 +405,7 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
             startTime: entry.value.$1,
             endTime: entry.value.$2,
           ),
+          semesterId: semesterId,
           txn: txn,
         );
       }
@@ -373,7 +429,11 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
         }
         final shiftedStart = prevEnd + 10;
         if (shiftedStart >= maxMinute) {
-          await Dao.instance.deleteTimeSlot(slot.section, txn: txn);
+          await Dao.instance.deleteTimeSlot(
+            slot.section,
+            semesterId: semesterId,
+            txn: txn,
+          );
           continue;
         }
         final shiftedEnd =
@@ -383,6 +443,7 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
             startTime: _slotHm(shiftedStart),
             endTime: _slotHm(shiftedEnd),
           ),
+          semesterId: semesterId,
           txn: txn,
         );
         prevEnd = shiftedEnd;

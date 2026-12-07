@@ -79,8 +79,14 @@ class _WebImportPageState extends State<WebImportPage> {
         var cells = [];
         var tds = trs[r].querySelectorAll('td,th');
         for (var c = 0; c < tds.length; c++) {
+          // WB_SPEC_274：title 里若含时间段（HH:mm-HH:mm），把时间段追加进
+          // 单元格文本，供解析器按时间推算节次；没有时间段则不追加。
+          var cell = cellText(tds[c]);
+          var title = tds[c].getAttribute('title') || '';
+          var timeInTitle = title.match(/\d{1,2}\s*[:：]\s*\d{2}\s*[-~～–—]\s*\d{1,2}\s*[:：]\s*\d{2}/);
+          if (timeInTitle) cell += ' ' + timeInTitle[0];
           cells.push({
-            t: cellText(tds[c]),
+            t: cell,
             rs: tds[c].rowSpan || 1,
             cs: tds[c].colSpan || 1
           });

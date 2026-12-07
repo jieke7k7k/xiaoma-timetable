@@ -499,7 +499,8 @@ class NotificationService {
       }
 
       final courses = await Dao.instance.getCoursesBySemester(semester.id!);
-      final slots = await Dao.instance.getTimeSlots();
+      final slots =
+          await Dao.instance.getTimeSlots(semesterId: semester.id!);
       // 单次调课（阶段五）：停课的本次不排提醒，调课的按新时间排
       final overrides = await Dao.instance.getOverridesBySemester(semester.id!);
       final advance =

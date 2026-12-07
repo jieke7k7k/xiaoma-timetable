@@ -71,7 +71,7 @@ void main() {
     await Dao.instance.setCurrentSemester(id);
     target = (await Dao.instance.getCurrentSemester())!;
     for (final s in baseSlots) {
-      await Dao.instance.updateTimeSlot(s);
+      await Dao.instance.updateTimeSlot(s, semesterId: id);
     }
   });
 
@@ -250,7 +250,9 @@ void main() {
       expect(find.text('作息已按课表文件校准：'), findsNothing);
       expect(find.textContaining('已同步更新'), findsNothing);
       // 作息表逐节与底表一致
-      final after = await tester.runAsync(() => Dao.instance.getTimeSlots());
+      final after = await tester.runAsync(
+        () => Dao.instance.getTimeSlots(semesterId: target.id!),
+      );
       expect(slotTexts(after!), equals(slotTexts(baseSlots)));
       // 收尾：走完可能挂着的服务/动画定时器
       // 收尾：先让 fire-and-forget 的服务 FFI 操作在真实时间里跑完，
@@ -278,7 +280,9 @@ void main() {
       expect(find.text('作息已按课表文件校准：'), findsNothing);
       expect(find.textContaining('第 1 节：'), findsNothing);
       // 作息表逐节写入预演结果
-      final after = await tester.runAsync(() => Dao.instance.getTimeSlots());
+      final after = await tester.runAsync(
+        () => Dao.instance.getTimeSlots(semesterId: target.id!),
+      );
       expect(slotTexts(after!), equals(slotTexts(calibrated)));
       // 收尾：先让 fire-and-forget 的服务 FFI 操作在真实时间里跑完，
       // 再走完 fake clock 里挂着的数据库锁定时器，避免收尾报
@@ -315,7 +319,9 @@ void main() {
       final n = diffCount(baseSlots, calibrated);
       expect(find.text('已同步更新 $n 个节次的默认上下课时间'), findsOneWidget);
       // 作息表逐节写入预演结果（不是静默跳过）
-      final after = await tester.runAsync(() => Dao.instance.getTimeSlots());
+      final after = await tester.runAsync(
+        () => Dao.instance.getTimeSlots(semesterId: target.id!),
+      );
       expect(slotTexts(after!), equals(slotTexts(calibrated)));
       // 收尾：先让 fire-and-forget 的服务 FFI 操作在真实时间里跑完，
       // 再走完 fake clock 里挂着的数据库锁定时器，避免收尾报

@@ -46,7 +46,7 @@ void main() {
     await Dao.instance.setCurrentSemester(id);
     target = (await Dao.instance.getCurrentSemester())!;
     for (final s in baseSlots) {
-      await Dao.instance.updateTimeSlot(s);
+      await Dao.instance.updateTimeSlot(s, semesterId: id);
     }
   });
 

@@ -106,7 +106,8 @@ class OngoingNoticeService {
         return;
       }
       final courses = await Dao.instance.getCoursesBySemester(semester.id!);
-      final slots = await Dao.instance.getTimeSlots();
+      final slots =
+          await Dao.instance.getTimeSlots(semesterId: semester.id!);
       // 单次调课（阶段五）：停课的本次不展示，调课的按新时间/教室展示
       final overrides = await Dao.instance.getOverridesBySemester(semester.id!);
       // B3：统一按东八区（tz.local）墙上时间计算焦点与边界点，与原生

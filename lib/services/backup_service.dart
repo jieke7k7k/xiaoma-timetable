@@ -52,7 +52,7 @@ class BackupService {
     final pack = BackupCodec.collectFonts(await FontsService.readForBackup());
     final json = BackupCodec.encode(
       semesters: await Dao.instance.getAllSemesters(),
-      timeSlots: await Dao.instance.getTimeSlots(),
+      timeSlots: await Dao.instance.getAllTimeSlots(),
       courses: await Dao.instance.getAllCourses(),
       overrides: await Dao.instance.getAllOverrides(),
       settings: await Dao.instance.getAllSettings(),

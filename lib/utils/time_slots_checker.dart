@@ -396,3 +396,46 @@ class TimeSlotsChecker {
     return h * 60 + m;
   }
 }
+
+/// WB_SPEC_274：按上课时间段推算节次范围。
+/// 返回 [startTime, endTime) 覆盖的节次范围；与任何节都不交集、
+/// 或起止非法（格式不对、开始 >= 结束）时返回 null。
+/// 覆盖口径：某节 [slotStart, slotEnd) 与课程 [start, end) 有交集即算。
+/// 例：18:30-20:55 + 大连 14 节作息 -> (11, 13)。
+({int startSection, int endSection})? inferSectionsFromTimeRange(
+  String startTime,
+  String endTime,
+  List<TimeSlot> slots,
+) {
+  final start = _inferTimeToMinutes(startTime);
+  final end = _inferTimeToMinutes(endTime);
+  if (start == null || end == null || start >= end || slots.isEmpty) {
+    return null;
+  }
+  var minSection = 1 << 30;
+  var maxSection = -1;
+  for (final slot in slots) {
+    final slotStart = _inferTimeToMinutes(slot.startTime);
+    final slotEnd = _inferTimeToMinutes(slot.endTime);
+    if (slotStart == null || slotEnd == null || slotStart >= slotEnd) {
+      continue;
+    }
+    if (slotStart < end && start < slotEnd) {
+      if (slot.section < minSection) minSection = slot.section;
+      if (slot.section > maxSection) maxSection = slot.section;
+    }
+  }
+  if (maxSection < 0) return null;
+  return (startSection: minSection, endSection: maxSection);
+}
+
+int? _inferTimeToMinutes(String hhmm) {
+  final parts = hhmm.split(':');
+  if (parts.length != 2) return null;
+  final h = int.tryParse(parts[0]);
+  final m = int.tryParse(parts[1]);
+  if (h == null || m == null || h < 0 || h > 23 || m < 0 || m > 59) {
+    return null;
+  }
+  return h * 60 + m;
+}

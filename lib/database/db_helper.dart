@@ -24,7 +24,7 @@ class DbHelper {
   /// v6（2.1.3）：上述 v4 的两张表整体移除（DROP），并一次性清掉十个遗留设置键。
   /// v7（2.1.7）：清掉两个云同步遗留设置键（水位与同步摘要），功能已整体删除。
   /// 新装用户由 [createSchema] 直接建成 v7 结构，不含这两张表。
-  static const _dbVersion = 7;
+  static const _dbVersion = 8;
 
   /// v6 升级时一次性删除的遗留表（2.1.3 WB_SPEC_214 第 2 节）。
   ///
@@ -231,6 +231,51 @@ class DbHelper {
         whereArgs: retiredSyncKeys,
       );
     }
+    // v7 -> v8（WB_SPEC_275：一个课表一个作息）。
+    // time_slots 由全局一份改成按学期存：建新表、把旧全局作息复制给
+    // "最近更新过课程的那个学期"（按 courses.updatedAt 的 MAX 取；
+    // 《Whm》2026-12-05 刚重导过，取到它），其它学期不预填，
+    // 首次显示走"预设/默认"兜底。建表失败整体回滚（onUpgrade 在事务里）。
+    if (oldVersion < 8) {
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS time_slots_new (
+          semesterId INTEGER NOT NULL,
+          section INTEGER NOT NULL,
+          startTime TEXT NOT NULL,
+          endTime TEXT NOT NULL,
+          PRIMARY KEY (semesterId, section),
+          FOREIGN KEY (semesterId) REFERENCES semesters(id) ON DELETE CASCADE
+        )
+      ''');
+      final target = await db.rawQuery(
+        'SELECT semesterId FROM courses '
+        'WHERE updatedAt IS NOT NULL '
+        'ORDER BY updatedAt DESC LIMIT 1',
+      );
+      int? targetSemesterId;
+      if (target.isNotEmpty) {
+        targetSemesterId = target.first['semesterId'] as int?;
+      }
+      targetSemesterId ??= (await db.rawQuery(
+        'SELECT id FROM semesters WHERE isCurrent = 1 LIMIT 1',
+      )).firstOrNull?['id'] as int?;
+      targetSemesterId ??= (await db.rawQuery(
+        'SELECT id FROM semesters ORDER BY id ASC LIMIT 1',
+      )).firstOrNull?['id'] as int?;
+      if (targetSemesterId != null) {
+        final oldRows = await db.query('time_slots');
+        for (final row in oldRows) {
+          await db.insert('time_slots_new', {
+            'semesterId': targetSemesterId,
+            'section': row['section'],
+            'startTime': row['startTime'],
+            'endTime': row['endTime'],
+          });
+        }
+      }
+      await db.execute('DROP TABLE IF EXISTS time_slots');
+      await db.execute('ALTER TABLE time_slots_new RENAME TO time_slots');
+    }
   }
 
   /// 先通过 PRAGMA table_info 校验列是否存在，缺失时再执行 ALTER TABLE ADD COLUMN
@@ -262,12 +307,16 @@ class DbHelper {
       )
     ''');
 
-    // 节次时间表（section 作为主键，每个学期暂共用一套，阶段四多学期再评估拆分）
+    // 节次时间表（WB_SPEC_275：一个课表一个作息，按学期存；
+    // 主键 (semesterId, section)，删学期时联同删掉该学期作息）
     await db.execute('''
       CREATE TABLE time_slots (
-        section INTEGER PRIMARY KEY,
+        semesterId INTEGER NOT NULL,
+        section INTEGER NOT NULL,
         startTime TEXT NOT NULL,
-        endTime TEXT NOT NULL
+        endTime TEXT NOT NULL,
+        PRIMARY KEY (semesterId, section),
+        FOREIGN KEY (semesterId) REFERENCES semesters(id) ON DELETE CASCADE
       )
     ''');
 
@@ -328,14 +377,17 @@ class DbHelper {
     final defaultStart = TermStartDateHelper.defaultStartDateFor(DateTime.now());
     final startDateIso =
         '${defaultStart.year}-${defaultStart.month.toString().padLeft(2, '0')}-${defaultStart.day.toString().padLeft(2, '0')}';
-    await db.insert('semesters', {
+    final defaultSemesterId = await db.insert('semesters', {
       'name': '默认学期',
       'startDate': startDateIso,
       'totalWeeks': 20,
       'isCurrent': 1,
     });
     for (final slot in defaultTimeSlots) {
-      await db.insert('time_slots', slot.toMap());
+      await db.insert('time_slots', {
+        ...slot.toMap(),
+        'semesterId': defaultSemesterId,
+      });
     }
   }
 }
