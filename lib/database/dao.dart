@@ -207,6 +207,20 @@ class Dao {
     );
   });
 
+  /// WB_SPEC_276 §1.2 / §3.2：删掉某学期的全部作息行
+  /// （删节整份重写、套用覆盖时用；调用方在同一事务里随后整份写回）。
+  Future<void> deleteAllTimeSlots({
+    required int semesterId,
+    DatabaseExecutor? txn,
+  }) => _guard('删除学期全部节次时间', () async {
+    final db = txn ?? await _db;
+    await db.delete(
+      'time_slots',
+      where: 'semesterId = ?',
+      whereArgs: [semesterId],
+    );
+  });
+
   // ---------- 课程 ----------
 
   Future<List<Course>> getCoursesBySemester(int semesterId) => _guard('读取课程列表', () async {
@@ -333,9 +347,28 @@ class Dao {
     });
   });
 
-  Future<int> deleteOverride(int id) => _guard('撤销调课记录', () async {
-    final db = await _db;
+  Future<int> deleteOverride(int id, {DatabaseExecutor? txn}) =>
+      _guard('撤销调课记录', () async {
+    final db = txn ?? await _db;
     return db.delete('course_overrides', where: 'id = ?', whereArgs: [id]);
+  });
+
+  /// WB_SPEC_276 §1.2：整行更新一条调课记录（删节顺位目标节次用）。
+  /// 与 [upsertOverride] 不同：按 id 原地更新，不删不插、不换 id。
+  Future<int> updateOverride(
+    CourseOverride o, {
+    DatabaseExecutor? txn,
+  }) => _guard('更新调课记录', () async {
+    if (o.id == null) {
+      throw ArgumentError('更新调课记录失败：缺少记录 id');
+    }
+    final db = txn ?? await _db;
+    return db.update(
+      'course_overrides',
+      o.toMap(),
+      where: 'id = ?',
+      whereArgs: [o.id],
+    );
   });
 
   // ---------- 备注（v3：AI 备注 / 常驻通知 / 桌面小部件） ----------

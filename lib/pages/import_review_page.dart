@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../database/dao.dart';
+import '../database/db_helper.dart';
 import '../main.dart';
 import '../models/course.dart';
 import '../models/school_entry.dart';
@@ -584,7 +585,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     );
 
     // S5（WB_SPEC_266 §5）：三个来源都没读到时间——不再静默沿用旧作息，
-    // 先弹窗问要不要选学校看预设、或直接用 45 分钟通用默认；选完的作息
+    // 先弹窗问要不要选学校看预设、或直接用浙师大默认作息；选完的作息
     // 继续走下面同一套「一致/不同」确认流程。
     // 用 final 接（不用 var）：后面弹窗闭包里用，final 的提升进闭包不会丢。
     final incoming = (preferred == null || preferred.isEmpty)
@@ -692,7 +693,8 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
   /// S5：没读到作息时间时的兜底选择（WB_SPEC_266 §5）。
   ///
   /// [选择学校]进选校器（仅选校模式）：有预设用预设，无预设先明说再用 45 分钟
-  /// 通用默认；[用45分钟通用作息]直接用默认。返回选定的作息；
+  /// WB_SPEC_276 §2：未读到作息时的兜底统一为浙师大默认作息（13 节、
+  /// 每节 40 分钟）；[用浙师大默认作息]直接用默认。返回选定的作息；
   /// 返回 null 表示用户取消/关掉弹窗（沿用既有作息，不再追问）。
   Future<List<TimeSlot>?> _resolveNoTimeSlots() async {
     final action = await _showTimeSlotDialog<String>(
@@ -701,7 +703,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
           title: '未读到该校作息时间',
           content: const Text(
             '本次导入未读取到该校作息时间。要不要选一下学校，看看有没有预设的作息？'
-            '也可以直接按 45 分钟通用作息填入，之后可以在设置里改。',
+            '也可以直接按浙师大默认作息（13 节，每节 40 分钟）填入，之后可以在设置里改。',
           ),
           actions: [
             AppDialogAction(
@@ -709,7 +711,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
               onPressed: () => Navigator.of(dialogContext).pop('pick'),
             ),
             AppDialogAction(
-              label: '用45分钟通用作息',
+              label: '用浙师大默认作息',
               primary: true,
               onPressed: () => Navigator.of(dialogContext).pop('default'),
             ),
@@ -718,9 +720,9 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
       },
     );
     if (action == null) return null;
-    if (action == 'default') return TimeSlotsChecker.generic45MinSlots;
+    if (action == 'default') return [...defaultTimeSlots];
     final semesterId = widget.targetSemester.id;
-    if (semesterId == null) return TimeSlotsChecker.generic45MinSlots;
+    if (semesterId == null) return [...defaultTimeSlots];
     if (!mounted) return null;
     final school = await Navigator.of(context).push<SchoolEntry>(
       MaterialPageRoute(
@@ -735,14 +737,14 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     if (school == null) return _resolveNoTimeSlots();
     final resolved = TimeSlotsChecker.resolvePickedSchoolSlots(school);
     if (resolved.hadPreset) return resolved.slots;
-    // 该校没有预设：明说，改用 45 分钟通用默认。
-    if (!mounted) return TimeSlotsChecker.generic45MinSlots;
+    // 该校没有预设：明说，改用浙师大默认作息。
+    if (!mounted) return [...defaultTimeSlots];
     await _showTimeSlotDialog<void>(
       (dialogContext) {
         return AppDialog(
           title: '该校没有预设作息',
           content: Text(
-            '「${school.name}」没有预设作息，已按 45 分钟通用作息（每节 45 分钟）填入，请确认。',
+            '「${school.name}」没有预设作息，已按浙师大默认作息（13 节，每节 40 分钟）填入，请确认。',
           ),
           actions: [
             AppDialogAction(
@@ -754,7 +756,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
         );
       },
     );
-    return TimeSlotsChecker.generic45MinSlots;
+    return [...defaultTimeSlots];
   }
 
   /// WB_SPEC_249 §8：把推算出的午间/晚间空档写进分段点与休息时段设置。

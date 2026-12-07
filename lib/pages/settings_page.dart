@@ -108,6 +108,13 @@ class SettingsPage extends ConsumerWidget {
                 subtitle: '自定义每节课上下课时间',
                 route: '/time-settings',
               ),
+              const _EntryTile(
+                icon: Icons.layers_outlined,
+                category: SettingsIconCategory.schedule,
+                title: '管理各课表作息',
+                subtitle: '每个课表一份作息，互不干扰',
+                route: '/settings-all-time-slots',
+              ),
             ],
           ),
           SettingsLineFrame(

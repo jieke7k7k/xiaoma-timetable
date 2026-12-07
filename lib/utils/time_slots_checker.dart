@@ -1,3 +1,4 @@
+import '../database/db_helper.dart';
 import '../models/course.dart';
 import '../models/school_entry.dart';
 import '../models/time_slot.dart';
@@ -75,7 +76,9 @@ class TimeSlotsChecker {
 
   /// S4：45 分钟通用默认作息（12 节，WB_SPEC_266 §5）：
   /// 上午 5 节、下午 4 节、晚上 3 节，每节 45 分钟。
-  /// 学校预设也拿不到时的兜底，走作息确认弹窗让用户改，不静默沿用旧作息。
+  ///
+  /// WB_SPEC_276 §2：本常量保留（测试与历史引用），但不再是任何路径的
+  /// 回退值——全局默认、兜底作息统一为浙师大 13 节 [defaultTimeSlots]。
   static const generic45MinSlots = <TimeSlot>[
     TimeSlot(section: 1, startTime: '08:00', endTime: '08:45'),
     TimeSlot(section: 2, startTime: '08:50', endTime: '09:35'),
@@ -91,8 +94,10 @@ class TimeSlotsChecker {
     TimeSlot(section: 12, startTime: '19:45', endTime: '20:30'),
   ];
 
-  /// S5：选校器里挑到的学校的作息——有预设用预设，无预设用 45 分钟通用默认。
+  /// S5：选校器里挑到的学校的作息——有预设用预设，无预设用浙师大默认
+  /// 作息（WB_SPEC_276 §2：13 节、每节 40 分钟，不再用 45 分钟通用默认）。
   /// 调用方用 [hadPreset] 判断要不要先跟用户明说「该校没有预设」。
+  /// 返回的是 [defaultTimeSlots] 的拷贝，调用方不得原地改它。
   static ({List<TimeSlot> slots, bool hadPreset}) resolvePickedSchoolSlots(
     SchoolEntry school,
   ) {
@@ -100,7 +105,7 @@ class TimeSlotsChecker {
     if (preset != null && preset.isNotEmpty) {
       return (slots: preset, hadPreset: true);
     }
-    return (slots: generic45MinSlots, hadPreset: false);
+    return (slots: [...defaultTimeSlots], hadPreset: false);
   }
 
   /// 按优先级选择第一份非空作息来源：

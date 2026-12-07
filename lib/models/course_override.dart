@@ -27,6 +27,30 @@ class CourseOverride {
   /// 是否为「停课」记录
   bool get isCancellation => targetWeek == cancelFlag;
 
+  /// WB_SPEC_276 §1.2：调课目标节次随删节顺位用。
+  /// 注意：`??` 合并传 null 清不掉可空字段；本批只把目标节次改成
+  /// 非 null 的顺位值，不清字段，够用。
+  CourseOverride copyWith({
+    int? id,
+    int? courseId,
+    int? originalWeek,
+    int? targetWeek,
+    int? targetDayOfWeek,
+    int? targetStartSection,
+    int? targetEndSection,
+    String? targetClassroom,
+  }) =>
+      CourseOverride(
+        id: id ?? this.id,
+        courseId: courseId ?? this.courseId,
+        originalWeek: originalWeek ?? this.originalWeek,
+        targetWeek: targetWeek ?? this.targetWeek,
+        targetDayOfWeek: targetDayOfWeek ?? this.targetDayOfWeek,
+        targetStartSection: targetStartSection ?? this.targetStartSection,
+        targetEndSection: targetEndSection ?? this.targetEndSection,
+        targetClassroom: targetClassroom ?? this.targetClassroom,
+      );
+
   Map<String, dynamic> toMap() => {
         if (id != null) 'id': id,
         'courseId': courseId,

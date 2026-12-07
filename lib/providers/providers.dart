@@ -17,6 +17,7 @@ import '../services/ongoing_notice_service.dart';
 import '../services/widget_service.dart';
 import '../ui/grid_metrics.dart';
 import '../utils/app_haptics.dart';
+import '../utils/section_removal.dart';
 import '../utils/week_calc.dart';
 
 /// 当前激活学期
@@ -299,13 +300,22 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
 
   /// 增加一节（末尾追加）：开始 = 上一节结束 + 10 分钟课间，时长沿用上一节；
   /// 一节都没有时从第 1 节 08:00-08:40 起步。总节数上限 20，起止不超过 23:59。
-  Future<void> addSection() async {
+  ///
+  /// WB_SPEC_276 §3.1：[semesterId] 指定目标学期时（统一管理页编非当前
+  /// 学期），只写该学期库、不动本 provider 的 state。
+  Future<void> addSection({int? semesterId}) async {
     // L3（DeepSeek 264 复审）：数据加载失败时 state.value 为空，await future 会
     // 把原始异常抛给 UI（未捕获）；此时直接返回，错误页/重试是恢复路径。
     if (state.hasError) return;
 
-    final list = [...(state.value ?? await future)]
-      ..sort((a, b) => a.section.compareTo(b.section));
+    final target = semesterId ?? _currentSemesterId();
+    if (target == null) return;
+    final isCurrent = target == _currentSemesterId();
+    final list = [
+      ...(isCurrent
+          ? (state.value ?? await future)
+          : await Dao.instance.getTimeSlotsOrDefault(semesterId: target)),
+    ]..sort((a, b) => a.section.compareTo(b.section));
     if (list.length >= 20) return;
     final TimeSlot next;
     if (list.isEmpty) {
@@ -326,10 +336,10 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
         endTime: _slotHm(end),
       );
     }
-    final semesterId = _currentSemesterId();
-    if (semesterId == null) return;
-    await _materializeIfEmpty(semesterId, list);
-    await Dao.instance.updateTimeSlot(next, semesterId: semesterId);
+    await _materializeIfEmpty(target, list);
+    await Dao.instance.updateTimeSlot(next, semesterId: target);
+    // 目标不是当前学期时只写库，不动本 provider 的 state。
+    if (!isCurrent) return;
     state = AsyncData([...list, next]);
     // 作息变了 → 统一联动（见类注释）
     _notifyDataChanged();
@@ -376,6 +386,157 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
     final rest = list.sublist(0, list.length - 1);
     state = AsyncData(rest);
     await _clampSegmentsToSectionCount(rest.length);
+    // 作息变了 → 统一联动（见类注释）
+    _notifyDataChanged();
+  }
+
+  /// WB_SPEC_276 §1：删除第 N 节（任意一节），后面的节与课程自动往前顺一位。
+  ///
+  /// 删前预览（供 UI 弹窗点名用）：只读库、不写库；节次非法或总节数 <= 4
+  /// 时返回 null（调用方直接不删）。
+  Future<SectionRemovalPlan?> previewRemoveSection(
+    int section, {
+    int? semesterId,
+  }) async {
+    final target = semesterId ?? _currentSemesterId();
+    if (target == null) return null;
+    return _loadRemovalPlan(section, target);
+  }
+
+  Future<SectionRemovalPlan?> _loadRemovalPlan(
+    int section,
+    int semesterId,
+  ) async {
+    final slots =
+        await Dao.instance.getTimeSlotsOrDefault(semesterId: semesterId);
+    if (section < 1 || section > slots.length || slots.length <= 4) {
+      return null;
+    }
+    final courses = await Dao.instance.getCoursesBySemester(semesterId);
+    final overrides = await Dao.instance.getOverridesBySemester(semesterId);
+    final seg = await ref.read(segmentSettingsProvider.future);
+    return planSectionRemoval(
+      slots: slots,
+      courses: courses,
+      overrides: overrides,
+      section: section,
+      lunchAfterSection: seg.lunchAfterSection,
+      dinnerAfterSection: seg.dinnerAfterSection,
+    );
+  }
+
+  /// WB_SPEC_276 §1：执行删第 N 节（[previewRemoveSection] 确认后的落库）。
+  ///
+  /// 作息 + 课程 + 调课包在同一个事务里（任一步失败整体回滚）；
+  /// 作息整份重写（先删后写），无需先 materialize 默认作息——事务内
+  /// 要么整份新作息落库、要么一行不动，不会出现「删完只剩被改过的几节」。
+  /// 成功后走现有联动（提醒重排、常驻通知、小组件刷新）。
+  /// 返回删除方案（供调用方提示），非法节次或总节数 <= 4 时返回 null。
+  Future<SectionRemovalPlan?> removeSectionAt(
+    int section, {
+    int? semesterId,
+  }) async {
+    // L3（DeepSeek 264 复审）：数据加载失败时 state.value 为空，await future 会
+    // 把原始异常抛给 UI（未捕获）；此时直接返回，错误页/重试是恢复路径。
+    if (state.hasError) return null;
+
+    final target = semesterId ?? _currentSemesterId();
+    if (target == null) return null;
+    final isCurrent = target == _currentSemesterId();
+    final plan = await _loadRemovalPlan(section, target);
+    if (plan == null) return null;
+
+    await Dao.instance.runInTransaction((txn) async {
+      await Dao.instance.deleteAllTimeSlots(semesterId: target, txn: txn);
+      for (final slot in plan.newSlots) {
+        await Dao.instance.updateTimeSlot(slot, semesterId: target, txn: txn);
+      }
+      for (final c in plan.updatedCourses) {
+        await Dao.instance.updateCourse(c, txn: txn);
+      }
+      for (final c in plan.deletedCourses) {
+        await Dao.instance.deleteCourse(c.id!, txn: txn);
+      }
+      for (final o in plan.updatedOverrides) {
+        await Dao.instance.updateOverride(o, txn: txn);
+      }
+      for (final o in plan.deletedOverrides) {
+        await Dao.instance.deleteOverride(o.id!, txn: txn);
+      }
+    });
+    // 分段点只在删当前学期的节时前移：分段设置是全局的，改别学期的节
+    // 不应动当前学期的带子。
+    // 顺序：先更新 state 再移分段点——分段点变动会触发页面重建，
+    // 必须让重建时看到的已经是删节后的作息（否则已滑走的 Dismissible
+    // 还在树里会抛错）。
+    if (isCurrent) {
+      state = AsyncData(plan.newSlots);
+      await _applySegmentShift(plan);
+      // 课程与调课被改动，两个 provider 的 state 已过期，重读。
+      await ref.read(coursesProvider.notifier).reload();
+      await ref.read(courseOverridesProvider.notifier).reload();
+    }
+    // 作息变了 → 统一联动（见类注释）
+    _notifyDataChanged();
+    return plan;
+  }
+
+  /// WB_SPEC_276 §1.4：删节后分段点前移的落库。
+  ///
+  /// 先写午间点再写晚间点：新午间点 <= 旧午间点 <= 旧晚间点 - 1，不会被
+  /// 旧晚间点钳住；新晚间点 >= 新午间点 + 1（plan 已保证），写晚间点时
+  /// 不被新午间点钳住。写失败不阻断删节主流程（与 removeLastSection 的
+  /// 钳制同口径）。
+  Future<void> _applySegmentShift(SectionRemovalPlan plan) async {
+    try {
+      final seg = await ref.read(segmentSettingsProvider.future);
+      if (plan.newLunchAfterSection != seg.lunchAfterSection) {
+        await ref
+            .read(segmentSettingsProvider.notifier)
+            .setLunchAfterSection(plan.newLunchAfterSection);
+      }
+      if (plan.newDinnerAfterSection != seg.dinnerAfterSection) {
+        await ref
+            .read(segmentSettingsProvider.notifier)
+            .setDinnerAfterSection(plan.newDinnerAfterSection);
+      }
+    } catch (_) {
+      // 分段设置写失败时不阻断删节与后续通知联动
+    }
+  }
+
+  /// WB_SPEC_276 §3.2：把源学期 A 的整份作息覆到目标学期 B（套用）。
+  ///
+  /// 源学期无落库作息时套用整份默认作息（先落库到 B，不只写引用）。
+  /// 目标是当前学期时同步刷新本 provider 的 state；只写库不动课程，
+  /// 超出新作息节数的课保留记录（周视图不显示时间、提醒不触发，见 §3.2）。
+  Future<void> applySlotsFromSemester({
+    required int sourceSemesterId,
+    required int targetSemesterId,
+  }) async {
+    if (state.hasError) return;
+
+    final sourceSlots = [
+      ...await Dao.instance
+          .getTimeSlotsOrDefault(semesterId: sourceSemesterId),
+    ];
+    if (sourceSlots.isEmpty) return;
+    await Dao.instance.runInTransaction((txn) async {
+      await Dao.instance.deleteAllTimeSlots(
+        semesterId: targetSemesterId,
+        txn: txn,
+      );
+      for (final slot in sourceSlots) {
+        await Dao.instance.updateTimeSlot(
+          slot,
+          semesterId: targetSemesterId,
+          txn: txn,
+        );
+      }
+    });
+    if (targetSemesterId == _currentSemesterId()) {
+      state = AsyncData([...sourceSlots]);
+    }
     // 作息变了 → 统一联动（见类注释）
     _notifyDataChanged();
   }

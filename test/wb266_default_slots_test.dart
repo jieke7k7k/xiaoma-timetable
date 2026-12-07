@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:xiaoma_timetable/database/db_helper.dart';
 import 'package:xiaoma_timetable/models/school_entry.dart';
 import 'package:xiaoma_timetable/models/time_slot.dart';
 import 'package:xiaoma_timetable/utils/time_slots_checker.dart';
@@ -47,14 +48,17 @@ void main() {
       expect(resolved.slots, preset);
     });
 
-    test('无预设用 45 分钟默认', () {
+    test('无预设用浙师大默认作息（WB_SPEC_276 §2）', () {
       const school = SchoolEntry(
         name: '测试大学',
         url: 'https://example.edu.cn/',
       );
       final resolved = TimeSlotsChecker.resolvePickedSchoolSlots(school);
       expect(resolved.hadPreset, isFalse);
-      expect(resolved.slots, TimeSlotsChecker.generic45MinSlots);
+      expect(resolved.slots, defaultTimeSlots);
+      expect(resolved.slots.length, 13);
+      expect(resolved.slots.first.startTime, '08:00');
+      expect(resolved.slots.last.endTime, '21:10');
     });
 
     test('预设为空列表也算无预设', () {
@@ -65,7 +69,18 @@ void main() {
       );
       final resolved = TimeSlotsChecker.resolvePickedSchoolSlots(school);
       expect(resolved.hadPreset, isFalse);
-      expect(resolved.slots, TimeSlotsChecker.generic45MinSlots);
+      expect(resolved.slots, defaultTimeSlots);
+    });
+
+    test('无预设返回的是拷贝，改它不污染默认作息', () {
+      const school = SchoolEntry(
+        name: '测试大学',
+        url: 'https://example.edu.cn/',
+      );
+      final resolved = TimeSlotsChecker.resolvePickedSchoolSlots(school);
+      expect(identical(resolved.slots, defaultTimeSlots), isFalse);
+      resolved.slots.removeAt(0);
+      expect(defaultTimeSlots.length, 13);
     });
   });
 }

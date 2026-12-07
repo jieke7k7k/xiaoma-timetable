@@ -10,7 +10,8 @@ import 'package:xiaoma_timetable/models/time_slot.dart';
 import 'package:xiaoma_timetable/pages/import_review_page.dart';
 
 /// WB_SPEC_266 §5 S5：三个来源都没读到作息时间时，核对页弹窗问要不要
-/// 选学校看预设、或直接用 45 分钟通用默认；选完继续走同一套确认流程。
+/// 选学校看预设、或直接用浙师大默认作息（WB_SPEC_276 §2：兜底已从 45 分钟
+/// 通用作息改回浙师大默认作息 13 节）；选完继续走同一套确认流程。
 /// （选学校那路要走真实选校器，widget 测试里不点，只测「用默认」一路；
 /// 选校器 pickOnly 模式见 test/pages/school_picker_page_test.dart。）
 void main() {
@@ -117,7 +118,7 @@ void main() {
     fail('等不到文案：$text');
   }
 
-  testWidgets('没读到时间：弹窗问选学校/用默认，选默认后按 45 分钟作息写库',
+  testWidgets('没读到时间：弹窗问选学校/用默认，选默认后按浙师大默认作息写库',
       (tester) async {
     await pumpReview(tester);
 
@@ -129,31 +130,35 @@ void main() {
 
     // S5 弹窗：两个按钮都在
     expect(find.text('选择学校'), findsOneWidget);
-    expect(find.text('用45分钟通用作息'), findsOneWidget);
+    expect(find.text('用浙师大默认作息'), findsOneWidget);
 
-    await tester.tap(find.text('用45分钟通用作息'));
+    await tester.tap(find.text('用浙师大默认作息'));
     await waitForText(tester, '发现作息时间不同');
 
     await tester.tap(find.text('切换为该校作息'));
-    // WB_SPEC_275：写库是异步的（弹窗关闭后才落库），轮询等第一节写成 45 分钟
-    // 作息再断言，避免点完立刻读库读到旧值（原测试的时序竞态）。
+    // WB_SPEC_275：写库是异步的（弹窗关闭后才落库），轮询等第一节写成
+    // 浙师大默认作息再断言，避免点完立刻读库读到旧值（原测试的时序竞态）。
     List<TimeSlot>? after;
     for (var i = 0; i < 50; i++) {
       after = await tester.runAsync(
         () => Dao.instance.getTimeSlots(semesterId: target.id!),
       );
-      if (after!.any((s) => s.section == 1 && s.endTime == '08:45')) break;
+      if (after!.length == 13) break;
       await tester.pump(const Duration(milliseconds: 100));
     }
 
-    // 45 分钟默认作息已写库
-    final first = after!.firstWhere((s) => s.section == 1);
-    expect(first.endTime, '08:45');
+    // 浙师大默认作息已写库（13 节，每节 40 分钟）
+    expect(after!.length, 13);
+    final first = after.firstWhere((s) => s.section == 1);
+    expect(first.endTime, '08:40');
     final second = after.firstWhere((s) => s.section == 2);
-    expect(second.endTime, '09:35');
+    expect(second.endTime, '09:30');
     final twelfth = after.firstWhere((s) => s.section == 12);
-    expect(twelfth.startTime, '19:45');
-    expect(twelfth.endTime, '20:30');
+    expect(twelfth.startTime, '19:40');
+    expect(twelfth.endTime, '20:20');
+    final thirteenth = after.firstWhere((s) => s.section == 13);
+    expect(thirteenth.startTime, '20:30');
+    expect(thirteenth.endTime, '21:10');
 
     // 收尾：让 fire-and-forget 的服务 FFI 操作在真实时间里跑完，
     // 再走完 fake clock 里挂着的数据库锁定时器

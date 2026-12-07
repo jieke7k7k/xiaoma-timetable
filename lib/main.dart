@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'models/ui_settings.dart';
 import 'database/dao.dart';
 import 'pages/about_page.dart';
+import 'pages/all_time_slots_page.dart';
 import 'pages/announcements_page.dart';
 import 'pages/changelog_page.dart';
 import 'pages/course_edit_page.dart';
@@ -281,6 +282,8 @@ final Map<String, WidgetBuilder> appRoutes = {
         '/course-edit': (context) => const CourseEditPage(),
         // 作息时间设置
         '/time-settings': (context) => const TimeSettingsPage(),
+        // WB_SPEC_276 §3.1：统一管理各课表作息
+        '/settings-all-time-slots': (context) => const AllTimeSlotsPage(),
         // 课程导入入口
         '/import': (context) => const ImportPage(),
         // 学期管理（新建/切换/删除学期）

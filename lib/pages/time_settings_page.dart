@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../database/dao.dart';
 import '../models/course.dart';
+import '../models/semester.dart';
 import '../models/time_slot.dart';
 import '../providers/providers.dart';
 import '../ui/app_select_field.dart';
@@ -19,12 +21,83 @@ import '../widgets/app_dialog.dart';
 ///   绑定、校验、持久化一字未动）；
 /// - 三段各成独立线框（2.5.0 WB_SPEC_233 §5.1 去套娃），默认只展开当前时段；
 /// - 单节卡片 72dp → 56dp，2.5.0 起去 ▷/▢ 大按钮，改「第 X 节」+ 两个时间块。
-class TimeSettingsPage extends ConsumerWidget {
-  const TimeSettingsPage({super.key});
+///
+/// WB_SPEC_276 §3.1：[semesterId] 指定目标学期时（统一管理页点某行进来），
+/// 编该学期的作息、不切换当前学期；顶部的「节数与快捷设置」入口只在当前
+/// 学期模式下出现（分段点与模板都是当前学期的），目标模式底部另有「增加一节」。
+class TimeSettingsPage extends ConsumerStatefulWidget {
+  const TimeSettingsPage({super.key, this.semesterId});
+
+  /// 目标学期 id；为 null 时编当前学期的作息（原行为）。
+  final int? semesterId;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final slots = ref.watch(timeSlotsProvider).value ?? [];
+  ConsumerState<TimeSettingsPage> createState() => _TimeSettingsPageState();
+}
+
+class _TimeSettingsPageState extends ConsumerState<TimeSettingsPage> {
+  bool get _isTarget => widget.semesterId != null;
+
+  /// 目标模式的本地数据（直接读库，不走 timeSlotsProvider / coursesProvider，
+  /// 它们存的是当前学期的）。
+  List<TimeSlot>? _targetSlots;
+  List<Course>? _targetCourses;
+  Semester? _targetSemester;
+  bool _targetLoading = false;
+
+  /// 删节进行中的逻辑锁：时间块与左滑都不响应（不触发 setState，
+  /// 避免 Dismissible 滑走动画中途被重建打断）。
+  bool _busy = false;
+
+  /// 已滑走、等落库的节次：onDismissed 里同步记下、下一帧就把行从树里
+  /// 摘掉——Dismissible 滑走后若下一帧重建时行还在树里会抛错，而落库
+  /// 是异步的，等 provider state 更新有几毫秒空档，必须先乐观移除。
+  final _dismissedSections = <int>{};
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isTarget) _loadTarget();
+  }
+
+  Future<void> _loadTarget() async {
+    final id = widget.semesterId!;
+    setState(() => _targetLoading = true);
+    try {
+      final slots = await Dao.instance.getTimeSlotsOrDefault(semesterId: id);
+
+      final courses = await Dao.instance.getCoursesBySemester(id);
+
+      final semesters = await Dao.instance.getAllSemesters();
+
+      if (!mounted) return;
+      Semester? found;
+      for (final s in semesters) {
+        if (s.id == id) {
+          found = s;
+          break;
+        }
+      }
+      setState(() {
+        _targetSlots = slots;
+        _targetCourses = courses;
+        _targetSemester = found;
+        _targetLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _targetLoading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final allSlots = _isTarget
+        ? (_targetSlots ?? const <TimeSlot>[])
+        : ref.watch(timeSlotsProvider).value ?? [];
+    // 已滑走、等落库的节次先乐观隐藏（见 _dismissedSections）。
+    final slots = allSlots
+        .where((s) => !_dismissedSections.contains(s.section))
+        .toList();
     final segSettings = ref.watch(segmentSettingsProvider).value;
     final lunch = segSettings?.lunchAfterSection ?? 5;
     final dinner = segSettings?.dinnerAfterSection ?? 9;
@@ -36,97 +109,127 @@ class TimeSettingsPage extends ConsumerWidget {
         .toList();
     final evening = slots.where((s) => s.section > dinner).toList();
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('作息时间')),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.m),
-        children: [
-          // §5 / WB_SPEC_236 §6：2 行入口，各 56dp，标题左、右端当前值 + ›
-          SettingsLineFrame(
-            title: '节数与快捷设置',
-            children: [
-              SettingsEntryRow(
-                title: '每日节数与分段',
-                value:
-                    '共 ${slots.length} 节 · 上$lunch 下${dinner - lunch} 晚${slots.length - dinner}',
-                route: '/settings-section-rules',
-              ),
-              SettingsEntryRow(
-                title: '套用作息模板',
-                value: '常用大节时间',
-                onTap: () => _openPresetSheet(context, ref),
-              ),
-            ],
-          ),
+    // WB_SPEC_276 §3.2：目标学期有课超出作息节数时，顶部提示（点进去看是哪几门）。
+    final overLimit = _isTarget
+        ? (_targetCourses ?? const <Course>[])
+            .where((c) => c.endSection > slots.length)
+            .toList()
+        : const <Course>[];
 
-          // §5（233 重构）：组标题留在框外，上午 / 下午 / 晚上各成独立线框，
-          // 框内只放一个段头；午间 / 晚间间隔行移到框与框之间的留白区。
-          // 「默认展开当前时段」保持现状（跟随时钟走，不固定上午）。
-          const SettingsGroupHeader('上下课时间（点击时间可修改）'),
-          if (morning.isNotEmpty)
-            SettingsLineFrame(
-              title: '上午',
-              showTitle: false,
-              dividers: false,
-              children: [
-                _BandTile(
-                  key: const Key('time_band_morning'),
-                  title: '上午',
-                  sectionRange: _sectionRange(morning),
-                  timeRange: _timeRange(morning),
-                  expanded: initialBand == TimeBand.morning,
-                  children: [
-                    for (final s in morning) _buildSlotCard(context, ref, s),
-                  ],
-                ),
-              ],
-            ),
-          if (morning.isNotEmpty && afternoon.isNotEmpty)
-            _buildIntervalRow(context, '午间', morning.last.endTime,
-                afternoon.first.startTime),
-          if (afternoon.isNotEmpty)
-            SettingsLineFrame(
-              title: '下午',
-              showTitle: false,
-              dividers: false,
-              children: [
-                _BandTile(
-                  key: const Key('time_band_afternoon'),
-                  title: '下午',
-                  sectionRange: _sectionRange(afternoon),
-                  timeRange: _timeRange(afternoon),
-                  expanded: initialBand == TimeBand.afternoon,
-                  children: [
-                    for (final s in afternoon) _buildSlotCard(context, ref, s),
-                  ],
-                ),
-              ],
-            ),
-          if (afternoon.isNotEmpty && evening.isNotEmpty)
-            _buildIntervalRow(context, '晚间', afternoon.last.endTime,
-                evening.first.startTime),
-          if (evening.isNotEmpty)
-            SettingsLineFrame(
-              title: '晚上',
-              showTitle: false,
-              dividers: false,
-              children: [
-                _BandTile(
-                  key: const Key('time_band_evening'),
-                  title: '晚上',
-                  sectionRange: _sectionRange(evening),
-                  timeRange: _timeRange(evening),
-                  expanded: initialBand == TimeBand.evening,
-                  tailHint: true,
-                  children: [
-                    for (final s in evening) _buildSlotCard(context, ref, s),
-                  ],
-                ),
-              ],
-            ),
-          const SizedBox(height: AppSpacing.group),
-        ],
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          _isTarget ? '${_targetSemester?.name ?? '学期'} · 作息时间' : '作息时间',
+        ),
       ),
+      body: _isTarget && _targetLoading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.m),
+              children: [
+                if (_isTarget && overLimit.isNotEmpty)
+                  _buildOverLimitBanner(overLimit, slots.length),
+                if (!_isTarget)
+                  // §5 / WB_SPEC_236 §6：2 行入口，各 56dp，标题左、右端当前值 + ›
+                  SettingsLineFrame(
+                    title: '节数与快捷设置',
+                    children: [
+                      SettingsEntryRow(
+                        title: '每日节数与分段',
+                        value:
+                            '共 ${slots.length} 节 · 上$lunch 下${dinner - lunch} 晚${slots.length - dinner}',
+                        route: '/settings-section-rules',
+                      ),
+                      SettingsEntryRow(
+                        title: '套用作息模板',
+                        value: '常用大节时间',
+                        onTap: () => _openPresetSheet(context),
+                      ),
+                    ],
+                  ),
+
+                // §5（233 重构）：组标题留在框外，上午 / 下午 / 晚上各成独立线框，
+                // 框内只放一个段头；午间 / 晚间间隔行移到框与框之间的留白区。
+                // 「默认展开当前时段」保持现状（跟随时钟走，不固定上午）。
+                const SettingsGroupHeader('上下课时间（点击时间可修改）'),
+                if (morning.isNotEmpty)
+                  SettingsLineFrame(
+                    title: '上午',
+                    showTitle: false,
+                    dividers: false,
+                    children: [
+                      _BandTile(
+                        key: const Key('time_band_morning'),
+                        title: '上午',
+                        sectionRange: _sectionRange(morning),
+                        timeRange: _timeRange(morning),
+                        expanded: initialBand == TimeBand.morning,
+                        children: [
+                          for (final s in morning)
+                            _buildSlotCard(s, slots.length),
+                        ],
+                      ),
+                    ],
+                  ),
+                if (morning.isNotEmpty && afternoon.isNotEmpty)
+                  _buildIntervalRow(context, '午间', morning.last.endTime,
+                      afternoon.first.startTime),
+                if (afternoon.isNotEmpty)
+                  SettingsLineFrame(
+                    title: '下午',
+                    showTitle: false,
+                    dividers: false,
+                    children: [
+                      _BandTile(
+                        key: const Key('time_band_afternoon'),
+                        title: '下午',
+                        sectionRange: _sectionRange(afternoon),
+                        timeRange: _timeRange(afternoon),
+                        expanded: initialBand == TimeBand.afternoon,
+                        children: [
+                          for (final s in afternoon)
+                            _buildSlotCard(s, slots.length),
+                        ],
+                      ),
+                    ],
+                  ),
+                if (afternoon.isNotEmpty && evening.isNotEmpty)
+                  _buildIntervalRow(context, '晚间', afternoon.last.endTime,
+                      evening.first.startTime),
+                if (evening.isNotEmpty)
+                  SettingsLineFrame(
+                    title: '晚上',
+                    showTitle: false,
+                    dividers: false,
+                    children: [
+                      _BandTile(
+                        key: const Key('time_band_evening'),
+                        title: '晚上',
+                        sectionRange: _sectionRange(evening),
+                        timeRange: _timeRange(evening),
+                        expanded: initialBand == TimeBand.evening,
+                        tailHint: true,
+                        children: [
+                          for (final s in evening)
+                            _buildSlotCard(s, slots.length),
+                        ],
+                      ),
+                    ],
+                  ),
+                // WB_SPEC_276 §3.1：目标模式没有「每日节数与分段」入口，
+                // 在底部放一个「增加一节」（与左滑删节配对，增减节都在本页完成）。
+                if (_isTarget)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                    child: OutlinedButton.icon(
+                      onPressed: _busy ? null : _addSection,
+                      icon: const Icon(Icons.add),
+                      label: const Text('增加一节'),
+                    ),
+                  ),
+                const SizedBox(height: AppSpacing.group),
+              ],
+            ),
     );
   }
 
@@ -142,8 +245,103 @@ class TimeSettingsPage extends ConsumerWidget {
   String _timeRange(List<TimeSlot> band) =>
       '${band.first.startTime} – ${band.last.endTime}';
 
+  /// WB_SPEC_276 §3.2：超出作息节数的课程提示条（目标模式）。
+  /// 点进去弹列表：课名 + 它占的节次，由用户手动处理。
+  Widget _buildOverLimitBanner(List<Course> overLimit, int sectionCount) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: InkWell(
+        onTap: () => _showOverLimitDialog(overLimit),
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: Colors.amber.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.warning_amber_rounded,
+                size: 20,
+                color: scheme.brightness == Brightness.dark
+                    ? const Color(0xFFFFD54F)
+                    : const Color(0xFF8D6E00),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '有 ${overLimit.length} 门课超出作息节数（共 $sectionCount 节），点此查看',
+                  style: const TextStyle(fontWeight: FontWeight.w500),
+                ),
+              ),
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: scheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showOverLimitDialog(List<Course> overLimit) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AppDialog(
+        title: '超出作息节数的课程',
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const AppDialogText('以下课程占的节次超出了当前作息表，'
+                  '周视图里不显示时间、提醒也不触发，请手动调整：'),
+              const SizedBox(height: 8),
+              for (final c in overLimit)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    '· ${c.name}（第 ${c.startSection}–${c.endSection} 节）',
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          AppDialogAction(
+            label: '知道了',
+            primary: true,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _addSection() async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await ref
+          .read(timeSlotsProvider.notifier)
+          .addSection(semesterId: widget.semesterId);
+      await _loadTarget();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('增加失败：$e')));
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
   /// 套用作息模板弹层（WB_SPEC_256 §3.3 / §7）：统一复用 showAppSelectSheet。
-  Future<void> _openPresetSheet(BuildContext context, WidgetRef ref) async {
+  Future<void> _openPresetSheet(BuildContext context) async {
     final picked = await showAppSelectSheet<String>(
       context: context,
       title: '选择作息模板',
@@ -156,11 +354,11 @@ class TimeSettingsPage extends ConsumerWidget {
       ],
     );
     if (picked == 'big_sections' && context.mounted) {
-      await _applyPreset(context, ref);
+      await _applyPreset(context);
     }
   }
 
-  Future<void> _applyPreset(BuildContext context, WidgetRef ref) async {
+  Future<void> _applyPreset(BuildContext context) async {
     final ok = await showAppConfirmDialog(
       context,
       title: '套用「常用大节时间」',
@@ -183,8 +381,8 @@ class TimeSettingsPage extends ConsumerWidget {
     }
   }
 
-  Future<void> _pickTime(
-      BuildContext context, WidgetRef ref, TimeSlot slot, bool isStart) async {
+  Future<void> _pickTime(TimeSlot slot, bool isStart) async {
+    if (_busy) return;
     final initial =
         _parseTimeOfDay(isStart ? slot.startTime : slot.endTime);
     final picked = await showTimePicker(
@@ -199,9 +397,14 @@ class TimeSettingsPage extends ConsumerWidget {
         ? slot.copyWith(startTime: text)
         : slot.copyWith(endTime: text);
     try {
-      await ref.read(timeSlotsProvider.notifier).updateSlot(updated);
+      await ref.read(timeSlotsProvider.notifier).updateSlot(
+            updated,
+            semesterId: widget.semesterId,
+          );
+      // 目标模式：provider 只写库不动 state，本地重读刷新。
+      if (_isTarget) await _loadTarget();
     } catch (e) {
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('保存失败：$e')));
       }
@@ -219,10 +422,12 @@ class TimeSettingsPage extends ConsumerWidget {
 
   /// §5.2（233 重构）：单节行 56dp，左侧「第 X 节」，右侧两个极简时间块
   /// `[开始] – [结束]`（不再是 ▷ / ▢ 两个大按钮）。点时间块仍弹 showTimePicker。
-  Widget _buildSlotCard(
-      BuildContext context, WidgetRef ref, TimeSlot slot) {
+  ///
+  /// WB_SPEC_276 §1.1：包一层 [Dismissible]，左滑删节；总节数 <= 4 时
+  /// 不出现删除底衬（与 removeLastSection 的最少 4 节同口径）。
+  Widget _buildSlotCard(TimeSlot slot, int totalSections) {
     final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
+    final card = SizedBox(
       height: kSettingsSingleRowHeight,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -242,7 +447,7 @@ class TimeSettingsPage extends ConsumerWidget {
               key: ValueKey('slot_time_${slot.section}_start'),
               text: slot.startTime,
               semanticLabel: '第 ${slot.section} 节上课时间',
-              onTap: () => _pickTime(context, ref, slot, true),
+              onTap: () => _pickTime(slot, true),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -255,12 +460,118 @@ class TimeSettingsPage extends ConsumerWidget {
               key: ValueKey('slot_time_${slot.section}_end'),
               text: slot.endTime,
               semanticLabel: '第 ${slot.section} 节下课时间',
-              onTap: () => _pickTime(context, ref, slot, false),
+              onTap: () => _pickTime(slot, false),
             ),
           ],
         ),
       ),
     );
+    if (totalSections <= 4) return card;
+    return Dismissible(
+      key: ValueKey('dismiss_slot_${slot.section}'),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        color: scheme.error,
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 20),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.delete_outline, color: Colors.white),
+            SizedBox(width: 4),
+            Text(
+              '删除',
+              style:
+                  TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+      confirmDismiss: (_) => _confirmDeleteSection(slot.section),
+      onDismissed: (_) => _deleteSection(slot.section),
+      child: card,
+    );
+  }
+
+  /// WB_SPEC_276 §1.3：删节确认。
+  /// 没课受影响时直接删；有课占着被删节或其后的节时先弹窗：列出往前顺位
+  /// 的节数、跨节课数、将被删除的课程名（逐个点名）与调课记录影响。
+  Future<bool> _confirmDeleteSection(int section) async {
+    if (_busy) return false;
+    final plan = await ref
+        .read(timeSlotsProvider.notifier)
+        .previewRemoveSection(section, semesterId: widget.semesterId);
+    if (plan == null) return false;
+    if (!plan.hasAffectedCourse) return true;
+    if (!mounted) return false;
+    final totalSections = plan.newSlots.length + 1;
+    final message = StringBuffer();
+    if (section < totalSections) {
+      message.writeln(
+        '第 ${section + 1}–$totalSections 节往前顺一位（共 ${totalSections - section} 节）。',
+      );
+    }
+    if (plan.shiftedCourseCount > 0) {
+      message.writeln('${plan.shiftedCourseCount} 门课往前挪一节（上课时间不变）。');
+    }
+    if (plan.spanningCourseCount > 0) {
+      message.writeln('${plan.spanningCourseCount} 门课少掉第 $section 节。');
+    }
+    if (plan.deletedCourses.isNotEmpty) {
+      message.writeln('以下课程将被删除：');
+      for (final c in plan.deletedCourses) {
+        message.writeln('· ${c.name}');
+      }
+    }
+    if (plan.updatedOverrides.isNotEmpty ||
+        plan.deletedOverrides.isNotEmpty) {
+      message.writeln(
+        '另有 ${plan.updatedOverrides.length} 条调课记录随之调整，'
+        '${plan.deletedOverrides.length} 条删除。',
+      );
+    }
+    final ok = await showAppConfirmDialog(
+      context,
+      title: '删除第 $section 节',
+      message: message.toString().trimRight(),
+      confirmLabel: '确定删除',
+      destructive: true,
+    );
+    return ok == true;
+  }
+
+  Future<void> _deleteSection(int section) async {
+    if (_busy) return;
+    _busy = true;
+    // 同步乐观移除：下一帧重建时行已不在树里，Dismissible 不报错。
+    setState(() => _dismissedSections.add(section));
+    try {
+      final plan = await ref
+          .read(timeSlotsProvider.notifier)
+          .removeSectionAt(section, semesterId: widget.semesterId);
+      if (plan == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('删除失败：节次不存在或已达最少 4 节')),
+          );
+        }
+      } else if (_isTarget) {
+        // 目标模式：provider 只写库不动 state，本地重读刷新。
+        await _loadTarget();
+      }
+      // 当前学期模式：provider 已更新 state，页面自动重建。
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('删除失败：$e')));
+        if (_isTarget) await _loadTarget();
+      }
+    } finally {
+      _busy = false;
+      // 落库完成（或失败）后清掉乐观移除标记：成功时 provider/本地
+      // 数据已更新，行不会再回来；失败时行恢复显示。
+      if (mounted) setState(() => _dismissedSections.remove(section));
+    }
   }
 }
 
