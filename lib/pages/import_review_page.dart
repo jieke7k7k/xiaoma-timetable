@@ -192,14 +192,13 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
     _schedulePreviewFuture = _prepareSchedulePreview();
   }
 
-  /// WB_SPEC_275：读目标学期的作息；目标学期没存过作息时，回退到当前学期的
-  /// 作息当参照（与旧全局行为一致），避免新学期导入时无参照可比。
+  /// WB_SPEC_275：读目标学期的作息；目标学期没存过作息时用默认作息当参照
+  /// （g 第一轮建议：回退到当前学期会误用当前学期的自定义作息，比如当前是
+  /// 大连 14 节、目标是新建空学期时，会拿错参照）。
   Future<List<TimeSlot>> _targetSlots() async {
-    final target = await Dao.instance.getTimeSlots(
+    return Dao.instance.getTimeSlotsOrDefault(
       semesterId: widget.targetSemester.id!,
     );
-    if (target.isNotEmpty) return target;
-    return ref.read(timeSlotsProvider.future);
   }
 
   /// 进页时做纯计算预演：直接调已是纯函数的 [SlotCalibrator.calibrate]，

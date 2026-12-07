@@ -266,6 +266,22 @@ void main() {
       expect(data.notes, isEmpty);
     });
 
+    // g 274/275 第一轮建议 (d)：v3 备份的作息没有 semesterId 字段，
+    // decode 应全部归到备份里的当前学期名下，不丢、不报错。
+    test('旧版 v3 备份（作息无 semesterId）decode 归到当前学期', () {
+      final json = backupJson();
+      json['version'] = 3;
+      json['timeSlots'] = [
+        {'section': 1, 'startTime': '08:00', 'endTime': '08:45'},
+        {'section': 2, 'startTime': '08:55', 'endTime': '09:40'},
+      ];
+      final data = BackupCodec.decode(jsonEncode(json));
+      expect(data.timeSlots.length, 2);
+      expect(data.timeSlots.first.semesterId, 1);
+      expect(data.timeSlots.first.slot.startTime, '08:00');
+      expect(data.timeSlots.last.semesterId, 1);
+    });
+
     test('encode 原样带入设置键（2.1.3：App 内已无凭据类设置需剔除）', () {
       final json = BackupCodec.encode(
         semesters: const [],

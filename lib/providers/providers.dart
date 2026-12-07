@@ -245,7 +245,9 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
     if (target == null) return;
     final isCurrent = target == _currentSemesterId();
     final list = state.value ?? await future;
-    await _materializeIfEmpty(target, list);
+    // g 274/275 第一轮 BLOCK：目标不是当前学期时，list 是当前学期的作息，
+    // 不能把它写进空的目标学期；此时用默认作息当落库底本。
+    await _materializeIfEmpty(target, isCurrent ? list : defaultTimeSlots);
     await Dao.instance.updateTimeSlot(slot, semesterId: target);
     // 目标不是当前学期时只写库，不动本 provider 的 state（它存的是当前学期的）。
     if (!isCurrent) return;
@@ -273,7 +275,8 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
     if (target == null) return;
     final isCurrent = target == _currentSemesterId();
     final list = state.value ?? await future;
-    await _materializeIfEmpty(target, list);
+    // 同上：非当前学期目标用默认作息当落库底本，不写当前学期的作息。
+    await _materializeIfEmpty(target, isCurrent ? list : defaultTimeSlots);
     await Dao.instance.runInTransaction((txn) async {
       for (final slot in slots) {
         await Dao.instance.updateTimeSlot(slot, semesterId: target, txn: txn);

@@ -185,6 +185,29 @@ void main() {
       expect(fish.endSection, 12);
     });
 
+    test('格子有单节显式标记"第11节"又有时间：显式优先，不推算', () {
+      const cellText = '第11节渔业简史16周黑石礁校区獐126顾知之渔业简史\n6-15周 18:30-20:55';
+      final res = WebScheduleParser.parse(
+        payloadWithRows([
+          headerRow(),
+          row('1-2', ['', '', '', '', '', '', '']),
+          row('3-4', ['', '', '', '', '', '', '']),
+          row('5-6', ['', '', '', '', '', '', '']),
+          row('7-8', ['', '', '', '', '', '', '']),
+          row('9-10', ['', '', '', '', '', '', '']),
+          row('11-12', ['', '', cellText, '', '', '', '']),
+          row('13-14', ['', '', '', '', '', '', '']),
+        ]),
+        semesterId: 6,
+        totalWeeks: 20,
+      );
+      final fish = res.courses.firstWhere(
+        (c) => c.name.contains('渔业简史'),
+      );
+      expect(fish.startSection, 11);
+      expect(fish.endSection, 11);
+    });
+
     test('全角横线时间 18:30–20:55 也能推算', () {
       const cellText = '渔业简史16周黑石礁校区獐126顾知之渔业简史\n6-15周 18:30–20:55';
       final res = WebScheduleParser.parse(

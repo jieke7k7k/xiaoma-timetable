@@ -150,6 +150,17 @@ class Dao {
     return rows.map(TimeSlot.fromMap).toList();
   });
 
+  /// WB_SPEC_275（g 第一轮 BLOCK b'）：读某学期的作息；该学期没存过作息时
+  /// 返回默认作息，供提醒/常驻通知/小组件等直接读库的后台服务用——它们不走
+  /// TimeSlotsNotifier.build() 的兜底，读到空列表会排不出提醒、没节次时间。
+  Future<List<TimeSlot>> getTimeSlotsOrDefault({
+    required int semesterId,
+  }) async {
+    final stored = await getTimeSlots(semesterId: semesterId);
+    if (stored.isNotEmpty) return stored;
+    return defaultTimeSlots;
+  }
+
   /// WB_SPEC_275：备份用：读出全部学期的作息（带 semesterId）。
   Future<List<({int semesterId, TimeSlot slot})>> getAllTimeSlots() =>
       _guard('读取全部节次时间', () async {

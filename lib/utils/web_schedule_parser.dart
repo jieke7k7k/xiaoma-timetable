@@ -247,8 +247,10 @@ class WebScheduleParser {
     if (extractedTimeSlots.isNotEmpty) {
       for (var i = 0; i < courses.length; i++) {
         final detailText = courseDetailTexts[i];
-        if (_sectionRe.hasMatch(detailText.replaceAll('周', '')) &&
-            detailText.contains('节')) {
+        // g 第一轮建议：单节显式标记（如"第11节"）也是显式节次，同样跳过推算。
+        if ((_sectionRe.hasMatch(detailText.replaceAll('周', '')) &&
+                detailText.contains('节')) ||
+            _sectionSingleRe.hasMatch(detailText)) {
           continue;
         }
         final tm = _courseTimeRangeRe.firstMatch(detailText);

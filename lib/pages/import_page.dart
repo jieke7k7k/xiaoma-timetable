@@ -381,11 +381,11 @@ class _ImportPageState extends ConsumerState<ImportPage> {
       );
       if (files.isEmpty || files.first.path == null) return;
       final content = await File(files.first.path!).readAsString();
-      // WB_SPEC_275：ICS 用目标学期的作息；目标学期没存过时回退到当前学期。
-      var slots = await Dao.instance.getTimeSlots(semesterId: target.id!);
-      if (slots.isEmpty) {
-        slots = ref.read(timeSlotsProvider).value ?? [];
-      }
+      // WB_SPEC_275：ICS 用目标学期的作息；目标学期没存过时用默认作息
+      // （g 第一轮建议：回退到当前学期会误用当前学期的自定义作息）。
+      final slots = await Dao.instance.getTimeSlotsOrDefault(
+        semesterId: target.id!,
+      );
       final parsed = IcsParser.parse(
         content,
         semesterStart: target.startDateParsed,
