@@ -27,6 +27,11 @@ class Dao {
   /// 抛错即可验证「多时段一起保存」的整批回滚。生产环境恒为 null。
   static Future<void> Function(Course course)? debugBeforeUpdateCourse;
 
+  /// 测试替身（WB_SPEC_277）：非空时在每次 [updateOverride] 写库前调用，
+  /// 抛错即可验证「恢复默认」整批回滚。生产环境恒为 null。
+  static Future<void> Function(CourseOverride override)?
+      debugBeforeUpdateOverride;
+
   /// 统一捕获底层数据库异常：原始异常仅打日志，向上抛出友好中文 [DaoException]（C24）。
   /// 业务前置校验抛出的 [ArgumentError] / [StateError] 原样向上传递。
   Future<T> _guard<T>(String action, Future<T> Function() fn) async {
@@ -362,6 +367,8 @@ class Dao {
     if (o.id == null) {
       throw ArgumentError('更新调课记录失败：缺少记录 id');
     }
+    final hook = debugBeforeUpdateOverride;
+    if (hook != null) await hook(o);
     final db = txn ?? await _db;
     return db.update(
       'course_overrides',

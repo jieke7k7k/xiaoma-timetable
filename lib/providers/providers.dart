@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart' show ThemeMode, debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../database/dao.dart';
 import '../database/db_helper.dart';
@@ -18,6 +19,7 @@ import '../services/widget_service.dart';
 import '../ui/grid_metrics.dart';
 import '../utils/app_haptics.dart';
 import '../utils/section_removal.dart';
+import '../utils/slot_reset.dart';
 import '../utils/week_calc.dart';
 
 /// 当前激活学期
@@ -548,6 +550,122 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
     }
     // 作息变了 → 统一联动（见类注释）；目标不是当前学期时不联动。
     if (targetSemesterId == _currentSemesterId()) _notifyDataChanged();
+  }
+
+  /// WB_SPEC_277：恢复默认作息的预览（供 UI 弹窗点名用）：只读库、不写库。
+  ///
+  /// 方案按钟点把课程/调课对应回默认作息（见 [planSlotReset]），
+  /// 绝不用节次号 +1/-1 硬编码偏移（g 设计评审 2026-12-08 强调）。
+  Future<SlotResetPlan> previewSlotsReset({required int semesterId}) async {
+    final slots =
+        await Dao.instance.getTimeSlotsOrDefault(semesterId: semesterId);
+    final courses = await Dao.instance.getCoursesBySemester(semesterId);
+    final overrides = await Dao.instance.getOverridesBySemester(semesterId);
+    return planSlotReset(
+      currentSlots: slots,
+      courses: courses,
+      overrides: overrides,
+      defaultSlots: defaultTimeSlots,
+    );
+  }
+
+  /// WB_SPEC_277：把单个学期的作息恢复为浙师大默认。
+  ///
+  /// 清掉该学期的已存作息行（之后读作息回落到 [defaultTimeSlots]，
+  /// 与本 provider 的 build 同口径），课程与调课按当前作息里的钟点
+  /// 对应回默认作息的节次——只清作息、不动课程节次会让课错位
+  /// （截图现场：晚上第一节 18:00–18:40 被删后，晚上的课在 10–11 节、
+  /// 18:50–20:20，重置后 10–11 节是 18:00–19:30，必须按钟点映回 11–12 节）。
+  /// 时间对不上默认作息的课/调课保持原节次（见 [planSlotReset]）。
+  /// 分段点是全局设置：目标是当前学期时一并把午间/晚间分段点恢复到
+  /// 默认 5/9——否则 13 节默认作息会按旧分段点切带子（删第 9 节后
+  /// 晚间点剩 8，第 9 节 16:30 会被算进晚间，重置看起来像没生效）。
+  /// 目标是当前学期时同步刷新 state 并走统一联动；目标不是当前学期时
+  /// 只写库（与 [applySlotsFromSemester] 同口径）。
+  Future<void> resetSlotsToDefault({required int semesterId}) async {
+    // L3（DeepSeek 264 复审）同口径：数据加载失败时直接返回，不写库。
+    if (state.hasError) return;
+    final plan = await previewSlotsReset(semesterId: semesterId);
+    await _applySlotResetPlan(semesterId: semesterId, plan: plan);
+    if (semesterId != _currentSemesterId()) return;
+    state = AsyncData([...defaultTimeSlots]);
+    await _resetSegmentsToDefault();
+    // 课程与调课被改动，两个 provider 的 state 已过期，重读
+    // （与 removeSectionAt 同口径）。
+    await _reloadCoursesAndOverrides();
+    // 作息变了 → 统一联动（见类注释）。
+    _notifyDataChanged();
+  }
+
+  /// 落库一份重置方案：清作息行 + 按钟点映射改写课程/调课节次。
+  /// 未传 [txn] 时自建事务；传了则并入调用方的事务。
+  Future<void> _applySlotResetPlan({
+    required int semesterId,
+    required SlotResetPlan plan,
+    DatabaseExecutor? txn,
+  }) async {
+    Future<void> write(DatabaseExecutor exec) async {
+      await Dao.instance.deleteAllTimeSlots(
+        semesterId: semesterId,
+        txn: exec,
+      );
+      for (final ch in plan.changedCourses) {
+        await Dao.instance.updateCourse(
+          ch.course.copyWith(
+            startSection: ch.newStartSection,
+            endSection: ch.newEndSection,
+          ),
+          txn: exec,
+        );
+      }
+      for (final ch in plan.changedOverrides) {
+        await Dao.instance.updateOverride(
+          ch.override.copyWith(
+            targetStartSection: ch.newTargetStartSection,
+            targetEndSection: ch.newTargetEndSection,
+          ),
+          txn: exec,
+        );
+      }
+    }
+
+    if (txn != null) {
+      await write(txn);
+      return;
+    }
+    await Dao.instance.runInTransaction(write);
+  }
+
+  /// 课程与调课 provider 重读（删节/重置后 state 过期时用）。
+  /// 重读失败只影响页面刷新，不阻断主流程。
+  Future<void> _reloadCoursesAndOverrides() async {
+    try {
+      await ref.read(coursesProvider.notifier).reload();
+      await ref.read(courseOverridesProvider.notifier).reload();
+    } catch (_) {
+      // 下次打开页面时会重读，忽略本次刷新失败。
+    }
+  }
+
+  /// 分段点恢复默认（午间 5 / 晚间 9），与当前值相同的不重复写库。
+  /// 先写午间再写晚间（与 [_applySegmentShift] 同顺序，避免钳制互卡）。
+  /// 写失败不阻断作息重置主流程。
+  Future<void> _resetSegmentsToDefault() async {
+    try {
+      final seg = await ref.read(segmentSettingsProvider.future);
+      if (seg.lunchAfterSection != 5) {
+        await ref
+            .read(segmentSettingsProvider.notifier)
+            .setLunchAfterSection(5);
+      }
+      if (seg.dinnerAfterSection != 9) {
+        await ref
+            .read(segmentSettingsProvider.notifier)
+            .setDinnerAfterSection(9);
+      }
+    } catch (_) {
+      // 分段设置写失败时不阻断作息重置与后续通知联动
+    }
   }
 
   /// 一键套用常用大节时间（1-2 节 09:40-12:00，3-4 节 14:00-16:20）

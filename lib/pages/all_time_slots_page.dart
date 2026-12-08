@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../database/dao.dart';
 import '../database/db_helper.dart';
+import '../models/course.dart';
 import '../models/semester.dart';
 import '../models/time_slot.dart';
 import '../providers/providers.dart';
@@ -10,6 +11,7 @@ import '../ui/app_select_field.dart';
 import '../ui/app_styles.dart';
 import '../ui/settings_line_frame.dart';
 import '../utils/app_haptics.dart';
+import '../utils/slot_reset.dart';
 import '../widgets/app_dialog.dart';
 import 'time_settings_page.dart';
 
@@ -136,7 +138,7 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
                 const Padding(
                   padding: EdgeInsets.fromLTRB(16, 8, 16, 12),
                   child: Text(
-                    '点一行修改该课表的作息；「套用」把一份作息覆到另一个课表。修改不切换当前课表。',
+                    '点一行修改该课表的作息；「套用」把一份作息覆到另一个课表，「恢复默认」把该课表恢复为浙师大默认。修改不切换当前课表。',
                     style: TextStyle(fontSize: 12),
                   ),
                 ),
@@ -196,6 +198,14 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
             onPressed: _applying ? null : () => _applyFrom(context, row),
             child: const Text('套用'),
           ),
+          // WB_SPEC_277：已有自定义作息才给恢复默认入口；已是默认作息时
+          // 重置是空操作，不占位置。
+          if (row.hasStored)
+            TextButton(
+              onPressed:
+                  _applying ? null : () => _resetToDefault(context, row),
+              child: const Text('恢复默认'),
+            ),
           Icon(
             Icons.chevron_right,
             size: 20,
@@ -298,5 +308,181 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
     } finally {
       if (mounted) setState(() => _applying = false);
     }
+  }
+
+  /// WB_SPEC_277：单课表恢复默认。
+  ///
+  /// 确认框按预览方案点名：节次会变的课（按钟点映回默认作息）、
+  /// 时间对不上默认作息保持原节次的课、超出 13 节的课（与套用同口径：
+  /// 重置后保留记录但不显示时间、不触发提醒）；确认后落库重置，刷新列表。
+  Future<void> _resetToDefault(
+    BuildContext context,
+    _SemesterSlotsRow row,
+  ) async {
+    // g 代码审查 2026-12-08：预览读库期间也要锁住入口，否则慢速设备上
+    // 快速连点会弹出多个确认框。
+    if (_applying) return;
+    setState(() => _applying = true);
+    try {
+      // 预览读库失败时报恢复失败，不弹确认框。
+      late final SlotResetPlan plan;
+      try {
+        plan = await ref
+            .read(timeSlotsProvider.notifier)
+            .previewSlotsReset(semesterId: row.semester.id!);
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('恢复失败：$e')),
+          );
+        }
+        return;
+      }
+      if (!context.mounted) return;
+      final ok = await showAppConfirmDialog(
+        context,
+        title: '恢复默认作息',
+        message: _resetDialogMessage(row.semester.name, plan),
+        confirmLabel: '确定恢复',
+        destructive: true,
+      );
+      if (ok != true || !context.mounted) return;
+      try {
+        await ref
+            .read(timeSlotsProvider.notifier)
+            .resetSlotsToDefault(semesterId: row.semester.id!);
+        await _load();
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('已把「${row.semester.name}」的作息恢复为浙师大默认'),
+            ),
+          );
+        }
+      } catch (e) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('恢复默认失败：$e')),
+          );
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _applying = false);
+    }
+  }
+
+  /// WB_SPEC_277 §1.2：恢复确认弹窗，三段式（按需显示）。
+  String _resetDialogMessage(String semesterName, SlotResetPlan plan) {
+    final message = StringBuffer(
+      '把「$semesterName」的作息恢复为浙师大默认作息'
+      '（13 节，每节 40 分钟，08:00–21:10），该课表现有的作息修改将被清除。',
+    );
+    if (plan.alreadyDefault) {
+      message.write('\n当前作息已是浙师大默认。');
+    }
+    if (plan.changedCourses.isNotEmpty ||
+        plan.changedOverrides.isNotEmpty) {
+      message.write('\n\n将调整节次（时间不变）：');
+      for (final ch in plan.changedCourses) {
+        message.write(
+          '\n· ${ch.course.name}：第 ${ch.course.startSection}–${ch.course.endSection} 节'
+          ' → 第 ${ch.newStartSection}–${ch.newEndSection} 节'
+          '${_slotRangeText(plan, ch.course.startSection, ch.course.endSection)}',
+        );
+      }
+      for (final ch in plan.changedOverrides) {
+        message.write(
+          '\n· ${ch.courseName}（调课）：第 ${ch.override.targetStartSection}–${ch.override.targetEndSection} 节'
+          ' → 第 ${ch.newTargetStartSection}–${ch.newTargetEndSection} 节'
+          '${_slotRangeText(plan, ch.override.targetStartSection!, ch.override.targetEndSection!)}',
+        );
+      }
+    } else {
+      message.write('\n\n没有课程或调课需要调整节次。');
+    }
+    // g 代码审查 2026-12-08：unmapped 不能只按 endSection <= 13 / > 13
+    // 硬切——脏数据（起止非法、超出当前节数）会被误写成「时间对不上」，
+    // 超 13 节的调课也会被漏进「保持原节次」。按原因分三组：
+    // 无法映射（节次不存在或起止非法）/ 时间对不上（节次在 13 节内）/
+    // 超出 13 节（节次存在但超出默认作息）。
+    final currentCount = plan.currentSlots.length;
+    bool invalidCourse(Course c) =>
+        c.startSection < 1 ||
+        c.startSection > c.endSection ||
+        c.endSection > currentCount;
+    bool invalidOverride(ResetOverrideKept o) =>
+        o.override.targetStartSection! < 1 ||
+        o.override.targetStartSection! > o.override.targetEndSection! ||
+        o.override.targetEndSection! > currentCount;
+    final invalidCourses =
+        plan.unmappedCourses.where(invalidCourse).toList();
+    final invalidOverrides =
+        plan.unmappedOverrides.where(invalidOverride).toList();
+    final keptCourses = plan.unmappedCourses
+        .where((c) => !invalidCourse(c) && c.endSection <= 13)
+        .toList();
+    final keptOverrides = plan.unmappedOverrides
+        .where(
+          (o) =>
+              !invalidOverride(o) &&
+              o.override.targetEndSection! <= 13,
+        )
+        .toList();
+    final overCourses = plan.unmappedCourses
+        .where((c) => !invalidCourse(c) && c.endSection > 13)
+        .toList();
+    final overOverrides = plan.unmappedOverrides
+        .where(
+          (o) =>
+              !invalidOverride(o) &&
+              o.override.targetEndSection! > 13,
+        )
+        .toList();
+    if (invalidCourses.isNotEmpty || invalidOverrides.isNotEmpty) {
+      message.write('\n\n以下课程/调课的节次无法对应到默认作息，保持节次不变：');
+      for (final c in invalidCourses) {
+        message.write('\n· ${c.name}（第 ${c.startSection}–${c.endSection} 节）');
+      }
+      for (final o in invalidOverrides) {
+        message.write(
+          '\n· ${o.courseName}（调课，第 ${o.override.targetStartSection}–${o.override.targetEndSection} 节）',
+        );
+      }
+    }
+    if (keptCourses.isNotEmpty || keptOverrides.isNotEmpty) {
+      message.write('\n\n以下课程/调课的时间对不上默认作息，保持原节次：');
+      for (final c in keptCourses) {
+        message.write('\n· ${c.name}（第 ${c.startSection}–${c.endSection} 节）');
+      }
+      for (final o in keptOverrides) {
+        message.write(
+          '\n· ${o.courseName}（调课，第 ${o.override.targetStartSection}–${o.override.targetEndSection} 节）',
+        );
+      }
+    }
+    if (overCourses.isNotEmpty || overOverrides.isNotEmpty) {
+      message.write(
+        '\n\n以下课程/调课超出 13 节，重置后保留记录'
+        '但不显示时间、不触发提醒，请手动处理：',
+      );
+      for (final c in overCourses) {
+        message.write('\n· ${c.name}（第 ${c.startSection}–${c.endSection} 节）');
+      }
+      for (final o in overOverrides) {
+        message.write(
+          '\n· ${o.courseName}（调课，第 ${o.override.targetStartSection}–${o.override.targetEndSection} 节）',
+        );
+      }
+    }
+    return message.toString();
+  }
+
+  /// 某节次范围在当前作息里的钟点（恢复后钟点不变，映射前后同一段）。
+  String _slotRangeText(SlotResetPlan plan, int start, int end) {
+    final bySection = {for (final s in plan.currentSlots) s.section: s};
+    final s = bySection[start];
+    final e = bySection[end];
+    if (s == null || e == null) return '';
+    return '（${s.startTime}–${e.endTime}）';
   }
 }
