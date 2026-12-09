@@ -90,14 +90,14 @@ void main() {
       expect(slot(5).endTime, '12:00');
     });
 
-    test('以 App 默认作息为底校准：重建完整的 13 节真实网格', () {
+    test('以 App 默认作息为底校准：重建完整的 14 节真实网格', () {
       // 真机回归：默认作息与真实作息结构不一致时，旧校准拼出过
       // 第 5 节 14:00-12:00、第 8 节 16:55-16:20 等倒置时间。
       // 期望网格按文件块交叉推导（每节 40 分钟）逐节核对。
       final calibrated =
           SlotCalibrator.calibrate(defaultTimeSlots, result.timeBlocks);
 
-      expect(calibrated, hasLength(13)); // 扩出第 13 节
+      expect(calibrated, hasLength(14)); // 扩出第 14 节
       const expected = {
         1: ('08:00', '08:40'),
         2: ('08:50', '09:30'),
@@ -112,6 +112,7 @@ void main() {
         11: ('18:45', '19:25'),
         12: ('19:40', '20:20'),
         13: ('20:30', '21:10'),
+        14: ('21:20', '22:00'),
       };
       for (final s in calibrated) {
         final e = expected[s.section]!;

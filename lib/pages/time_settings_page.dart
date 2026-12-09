@@ -261,7 +261,7 @@ class _TimeSettingsPageState extends ConsumerState<TimeSettingsPage> {
   }
 
   /// 段头节次范围：按实际分段的节次起止算（14 节时晚上是 10–14 节，
-  /// 不得按默认 13 节写死 10–13）。
+  /// 不得按默认 14 节写死 10–14）。
   String _sectionRange(List<TimeSlot> band) {
     final first = band.first.section;
     final last = band.last.section;

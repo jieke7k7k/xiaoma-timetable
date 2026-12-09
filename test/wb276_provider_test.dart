@@ -82,7 +82,7 @@ void main() {
 
   group('removeSectionAt 当前学期', () {
     test('删第 7 节：作息、课程、调课、分段点一次到位', () async {
-      // 当前学期 1（createSchema 已播种默认 13 节）：加 5 门课 + 2 条调课。
+      // 当前学期 1（createSchema 已播种默认 14 节）：加 5 门课 + 2 条调课。
       await Dao.instance.insertCourse(
         course(semesterId: 1, name: '之前', start: 1, end: 2),
       );
@@ -114,7 +114,7 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
       // 先读一次，让 timeSlotsProvider 与分段设置加载完成。
-      expect((await container.read(timeSlotsProvider.future)).length, 13);
+      expect((await container.read(timeSlotsProvider.future)).length, 14);
       final segBefore = await container.read(segmentSettingsProvider.future);
       expect((segBefore.lunchAfterSection, segBefore.dinnerAfterSection),
           (5, 9));
@@ -124,13 +124,13 @@ void main() {
       expect(plan, isNotNull);
       expect(plan!.deletedCourses.map((c) => c.name), ['单节']);
 
-      // 作息：库里 12 节，state 同步 12 节，新第 7 节 = 原第 8 节时间。
+      // 作息：库里 13 节，state 同步 13 节，新第 7 节 = 原第 8 节时间。
       final stored = await Dao.instance.getTimeSlots(semesterId: 1);
-      expect(stored.length, 12);
+      expect(stored.length, 13);
       expect(stored[6].startTime, '15:40');
       expect(stored[6].endTime, '16:20');
       final state = container.read(timeSlotsProvider).value!;
-      expect(state.length, 12);
+      expect(state.length, 13);
       expect(state[6].startTime, '15:40');
 
       // 课程：之后 8–9 → 7–8；跨节 5–8 → 5–7；起于 N 仍从 7 开始；
@@ -201,7 +201,7 @@ void main() {
       );
       final container = ProviderContainer();
       addTearDown(container.dispose);
-      expect((await container.read(timeSlotsProvider.future)).length, 13);
+      expect((await container.read(timeSlotsProvider.future)).length, 14);
 
       Dao.debugBeforeUpdateCourse = (_) async {
         throw Exception('模拟写库失败');
@@ -210,8 +210,8 @@ void main() {
         () => container.read(timeSlotsProvider.notifier).removeSectionAt(7),
         throwsA(isA<Exception>()),
       );
-      // 回滚：作息仍是 13 节，课程仍是 8–9 节。
-      expect((await Dao.instance.getTimeSlots(semesterId: 1)).length, 13);
+      // 回滚：作息仍是 14 节，课程仍是 8–9 节。
+      expect((await Dao.instance.getTimeSlots(semesterId: 1)).length, 14);
       final courses = await Dao.instance.getCoursesBySemester(1);
       expect(courses.length, 1);
       expect(
@@ -234,7 +234,7 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final before = await container.read(timeSlotsProvider.future);
-      expect(before.length, 13);
+      expect(before.length, 14);
 
       final plan = await container
           .read(timeSlotsProvider.notifier)
@@ -251,10 +251,10 @@ void main() {
         (7, 8),
       );
 
-      // 当前学期：state 仍是 13 节原样（第 7 节仍是 14:50），
+      // 当前学期：state 仍是 14 节原样（第 7 节仍是 14:50），
       // currentSemester 仍是学期 1。
       final state = container.read(timeSlotsProvider).value!;
-      expect(state.length, 13);
+      expect(state.length, 14);
       expect(state[6].startTime, '14:50');
       final current = await Dao.instance.getCurrentSemester();
       expect(current!.id, 1);
@@ -264,7 +264,7 @@ void main() {
       final id2 = await Dao.instance.insertSemester(
         const Semester(name: '新学期', startDate: '2026-09-07'),
       );
-      // 学期 2 不写任何作息：显示层是默认 13 节。
+      // 学期 2 不写任何作息：显示层是默认 14 节。
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final plan = await container
@@ -272,7 +272,7 @@ void main() {
           .removeSectionAt(7, semesterId: id2);
       expect(plan, isNotNull);
       final stored = await Dao.instance.getTimeSlots(semesterId: id2);
-      expect(stored.length, 12);
+      expect(stored.length, 13);
       expect(stored[6].startTime, '15:40');
       expect(stored[6].endTime, '16:20');
     });
@@ -281,7 +281,7 @@ void main() {
       final id2 = await Dao.instance.insertSemester(
         const Semester(name: '新学期', startDate: '2026-09-07'),
       );
-      // 学期 2 不写任何作息：显示层是默认 13 节。
+      // 学期 2 不写任何作息：显示层是默认 14 节。
       final container = ProviderContainer();
       addTearDown(container.dispose);
       await container.read(timeSlotsProvider.notifier).updateSlot(
@@ -293,15 +293,15 @@ void main() {
             semesterId: id2,
           );
       final stored = await Dao.instance.getTimeSlots(semesterId: id2);
-      // 整份默认 13 节都在，只有第 3 节时间变了。
-      expect(stored.length, 13);
+      // 整份默认 14 节都在，只有第 3 节时间变了。
+      expect(stored.length, 14);
       expect(stored[2].startTime, '10:00');
       expect(stored[2].endTime, '10:45');
       expect(stored[0].startTime, '08:00');
       expect(stored[1].startTime, '08:50');
       expect(stored[3].startTime, '10:30');
-      // 当前学期 state 不动（仍是默认 13 节）。
-      expect((await container.read(timeSlotsProvider.future)).length, 13);
+      // 当前学期 state 不动（仍是默认 14 节）。
+      expect((await container.read(timeSlotsProvider.future)).length, 14);
     });
   });
 
@@ -353,9 +353,9 @@ void main() {
             targetSemesterId: idB,
           );
       final target = await Dao.instance.getTimeSlots(semesterId: idB);
-      expect(target.length, 13);
+      expect(target.length, 14);
       expect(target.first.startTime, '08:00');
-      expect(target.last.endTime, '21:10');
+      expect(target.last.endTime, '22:00');
     });
 
     test('目标是当前学期：provider state 刷新；超出课程保留记录', () async {
@@ -363,14 +363,14 @@ void main() {
         const Semester(name: '大连', startDate: '2026-09-01'),
       );
       await writeSlots(idA, 10, startHour: 8);
-      // 当前学期 1 本来 13 节，放一门 12–13 节的课。
+      // 当前学期 1 本来 14 节，放一门 12–13 节的课。
       await Dao.instance.insertCourse(
         course(semesterId: 1, name: '晚课', start: 12, end: 13),
       );
 
       final container = ProviderContainer();
       addTearDown(container.dispose);
-      expect((await container.read(timeSlotsProvider.future)).length, 13);
+      expect((await container.read(timeSlotsProvider.future)).length, 14);
       await container
           .read(timeSlotsProvider.notifier)
           .applySlotsFromSemester(
@@ -396,12 +396,12 @@ void main() {
 
       final container = ProviderContainer();
       addTearDown(container.dispose);
-      expect((await container.read(timeSlotsProvider.future)).length, 13);
+      expect((await container.read(timeSlotsProvider.future)).length, 14);
       await container
           .read(timeSlotsProvider.notifier)
           .addSection(semesterId: id2);
       expect((await Dao.instance.getTimeSlots(semesterId: id2)).length, 6);
-      expect(container.read(timeSlotsProvider).value!.length, 13);
+      expect(container.read(timeSlotsProvider).value!.length, 14);
     });
   });
 }

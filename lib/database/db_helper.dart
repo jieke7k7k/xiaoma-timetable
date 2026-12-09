@@ -392,7 +392,7 @@ class DbHelper {
   }
 }
 
-/// 内置默认节次时间（13 节，上午 5 节 + 下午 4 节 + 晚上 4 节，每节 40 分钟）
+/// 内置默认节次时间（14 节，上午 5 节 + 下午 4 节 + 晚上 5 节，每节 40 分钟）
 /// 与分段默认点（午间在第 5 节后、晚间在第 9 节后）对齐；
 /// 导入课表文件后会按文件自动校准，用户也可在设置页逐节修改
 final List<TimeSlot> defaultTimeSlots = [
@@ -406,7 +406,8 @@ final List<TimeSlot> defaultTimeSlots = [
   const TimeSlot(section: 8, startTime: '15:40', endTime: '16:20'),
   const TimeSlot(section: 9, startTime: '16:30', endTime: '17:10'),
   const TimeSlot(section: 10, startTime: '18:00', endTime: '18:40'),
-  const TimeSlot(section: 11, startTime: '18:50', endTime: '19:30'),
+  const TimeSlot(section: 11, startTime: '18:45', endTime: '19:25'),
   const TimeSlot(section: 12, startTime: '19:40', endTime: '20:20'),
   const TimeSlot(section: 13, startTime: '20:30', endTime: '21:10'),
+  const TimeSlot(section: 14, startTime: '21:20', endTime: '22:00'),
 ];

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../database/db_helper.dart';
 import '../models/course.dart';
 import '../models/time_slot.dart';
 import '../providers/providers.dart';
@@ -14,8 +15,8 @@ import 'app_dialog.dart';
 /// 返回编辑后的 [Course]；取消返回 null。
 ///
 /// WB_SPEC_232 第 5.3 节：三个下拉换成统一选择框（同编辑页同一套选项构造器），
-/// 节次上限不再写死 12，改为跟 `timeSlotsProvider` 的实际节次数（DB 默认 13 节）
-/// ——旧的 12 上限是 latent bug：作息是 13 节时第 13 节在弹窗里选不到。
+/// 节次上限不再写死 12，改为跟 `timeSlotsProvider` 的实际节次数（DB 默认 14 节）
+/// ——旧的 12 上限是 latent bug：作息是 14 节时第 14 节在弹窗里选不到。
 Future<Course?> showDraftEditDialog(
   BuildContext context,
   Course draft,
@@ -77,11 +78,11 @@ class _DraftEditDialogState extends ConsumerState<_DraftEditDialog> {
   @override
   Widget build(BuildContext context) {
     final slots = ref.watch(timeSlotsProvider).value ?? const [];
-    // 作息还没读出来时按内置默认 13 节兜底（与 DB 种子一致）
+    // 作息还没读出来时按内置默认节数兜底（与 DB 种子一致）
     final sectionSlots = slots.isNotEmpty
         ? slots
         : [
-            for (var s = 1; s <= 13; s++)
+            for (var s = 1; s <= defaultTimeSlots.length; s++)
               TimeSlot(section: s, startTime: '', endTime: ''),
           ];
     final seg = ref.watch(segmentSettingsProvider).value;

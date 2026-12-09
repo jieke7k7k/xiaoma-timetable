@@ -207,30 +207,30 @@ void main() {
       await db.close();
     });
 
-    test('C5 默认 13 节时 addSection 新增第 14 节（21:20–22:00）', () async {
+    test('C5 默认 14 节时 addSection 新增第 15 节（22:10–22:50）', () async {
       final notifier = container.read(timeSlotsProvider.notifier);
       await notifier.addSection();
       final slots = container.read(timeSlotsProvider).value!;
-      expect(slots.length, 14);
-      expect(slots.last.section, 14);
-      expect(slots.last.startTime, '21:20');
-      expect(slots.last.endTime, '22:00');
+      expect(slots.length, 15);
+      expect(slots.last.section, 15);
+      expect(slots.last.startTime, '22:10');
+      expect(slots.last.endTime, '22:50');
     });
 
-    test('C5 第 13 节改 23:50 后 addSection 不再新增', () async {
+    test('C5 第 14 节改 23:50 后 addSection 不再新增', () async {
       final notifier = container.read(timeSlotsProvider.notifier);
       final slots = container.read(timeSlotsProvider).value!;
       await notifier.updateSlot(
         TimeSlot(
-          section: 13,
-          startTime: slots[12].startTime,
+          section: 14,
+          startTime: slots[13].startTime,
           endTime: '23:50',
         ),
       );
       await notifier.addSection();
       final after = container.read(timeSlotsProvider).value!;
       // 23:50 + 10 分钟 = 24:00，已到当天上限 23:59，不新增
-      expect(after.length, 13);
+      expect(after.length, 14);
     });
 
     test('C7/C8 setEnabled 与 addSection 都会触发常驻通知刷新', () async {

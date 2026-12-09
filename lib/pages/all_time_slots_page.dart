@@ -313,7 +313,7 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
   /// WB_SPEC_277：单课表恢复默认。
   ///
   /// 确认框按预览方案点名：节次会变的课（按钟点映回默认作息）、
-  /// 时间对不上默认作息保持原节次的课、超出 13 节的课（与套用同口径：
+  /// 时间对不上默认作息保持原节次的课、超出默认节数的课（与套用同口径：
   /// 重置后保留记录但不显示时间、不触发提醒）；确认后落库重置，刷新列表。
   Future<void> _resetToDefault(
     BuildContext context,
@@ -372,10 +372,14 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
   }
 
   /// WB_SPEC_277 §1.2：恢复确认弹窗，三段式（按需显示）。
+  /// 节数与首末时间按默认作息现算，不写死。
   String _resetDialogMessage(String semesterName, SlotResetPlan plan) {
+    final defaultCount = plan.defaultSlots.length;
+    final defaultFirst = plan.defaultSlots.first;
+    final defaultLast = plan.defaultSlots.last;
     final message = StringBuffer(
       '把「$semesterName」的作息恢复为浙师大默认作息'
-      '（13 节，每节 40 分钟，08:00–21:10），该课表现有的作息修改将被清除。',
+      '（$defaultCount 节，每节 40 分钟，${defaultFirst.startTime}–${defaultLast.endTime}），该课表现有的作息修改将被清除。',
     );
     if (plan.alreadyDefault) {
       message.write('\n当前作息已是浙师大默认。');
@@ -400,11 +404,11 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
     } else {
       message.write('\n\n没有课程或调课需要调整节次。');
     }
-    // g 代码审查 2026-12-08：unmapped 不能只按 endSection <= 13 / > 13
+    // g 代码审查 2026-12-08：unmapped 不能只按 endSection <= 默认节数 / > 默认节数
     // 硬切——脏数据（起止非法、超出当前节数）会被误写成「时间对不上」，
-    // 超 13 节的调课也会被漏进「保持原节次」。按原因分三组：
-    // 无法映射（节次不存在或起止非法）/ 时间对不上（节次在 13 节内）/
-    // 超出 13 节（节次存在但超出默认作息）。
+    // 超默认节数的调课也会被漏进「保持原节次」。按原因分三组：
+    // 无法映射（节次不存在或起止非法）/ 时间对不上（节次在默认节数内）/
+    // 超出默认节数（节次存在但超出默认作息）。
     final currentCount = plan.currentSlots.length;
     bool invalidCourse(Course c) =>
         c.startSection < 1 ||
@@ -419,23 +423,23 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
     final invalidOverrides =
         plan.unmappedOverrides.where(invalidOverride).toList();
     final keptCourses = plan.unmappedCourses
-        .where((c) => !invalidCourse(c) && c.endSection <= 13)
+        .where((c) => !invalidCourse(c) && c.endSection <= defaultCount)
         .toList();
     final keptOverrides = plan.unmappedOverrides
         .where(
           (o) =>
               !invalidOverride(o) &&
-              o.override.targetEndSection! <= 13,
+              o.override.targetEndSection! <= defaultCount,
         )
         .toList();
     final overCourses = plan.unmappedCourses
-        .where((c) => !invalidCourse(c) && c.endSection > 13)
+        .where((c) => !invalidCourse(c) && c.endSection > defaultCount)
         .toList();
     final overOverrides = plan.unmappedOverrides
         .where(
           (o) =>
               !invalidOverride(o) &&
-              o.override.targetEndSection! > 13,
+              o.override.targetEndSection! > defaultCount,
         )
         .toList();
     if (invalidCourses.isNotEmpty || invalidOverrides.isNotEmpty) {
@@ -462,7 +466,7 @@ class _AllTimeSlotsPageState extends ConsumerState<AllTimeSlotsPage> {
     }
     if (overCourses.isNotEmpty || overOverrides.isNotEmpty) {
       message.write(
-        '\n\n以下课程/调课超出 13 节，重置后保留记录'
+        '\n\n以下课程/调课超出 $defaultCount 节，重置后保留记录'
         '但不显示时间、不触发提醒，请手动处理：',
       );
       for (final c in overCourses) {

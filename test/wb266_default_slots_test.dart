@@ -56,9 +56,9 @@ void main() {
       final resolved = TimeSlotsChecker.resolvePickedSchoolSlots(school);
       expect(resolved.hadPreset, isFalse);
       expect(resolved.slots, defaultTimeSlots);
-      expect(resolved.slots.length, 13);
+      expect(resolved.slots.length, 14);
       expect(resolved.slots.first.startTime, '08:00');
-      expect(resolved.slots.last.endTime, '21:10');
+      expect(resolved.slots.last.endTime, '22:00');
     });
 
     test('预设为空列表也算无预设', () {
@@ -80,7 +80,7 @@ void main() {
       final resolved = TimeSlotsChecker.resolvePickedSchoolSlots(school);
       expect(identical(resolved.slots, defaultTimeSlots), isFalse);
       resolved.slots.removeAt(0);
-      expect(defaultTimeSlots.length, 13);
+      expect(defaultTimeSlots.length, 14);
     });
   });
 }

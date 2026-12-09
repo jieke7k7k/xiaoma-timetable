@@ -11,7 +11,7 @@ import 'package:xiaoma_timetable/pages/import_review_page.dart';
 
 /// WB_SPEC_266 §5 S5：三个来源都没读到作息时间时，核对页弹窗问要不要
 /// 选学校看预设、或直接用浙师大默认作息（WB_SPEC_276 §2：兜底已从 45 分钟
-/// 通用作息改回浙师大默认作息 13 节）；选完继续走同一套确认流程。
+/// 通用作息改回浙师大默认作息 14 节）；选完继续走同一套确认流程。
 /// （选学校那路要走真实选校器，widget 测试里不点，只测「用默认」一路；
 /// 选校器 pickOnly 模式见 test/pages/school_picker_page_test.dart。）
 void main() {
@@ -143,12 +143,12 @@ void main() {
       after = await tester.runAsync(
         () => Dao.instance.getTimeSlots(semesterId: target.id!),
       );
-      if (after!.length == 13) break;
+      if (after!.length == 14) break;
       await tester.pump(const Duration(milliseconds: 100));
     }
 
-    // 浙师大默认作息已写库（13 节，每节 40 分钟）
-    expect(after!.length, 13);
+    // 浙师大默认作息已写库（14 节，每节 40 分钟）
+    expect(after!.length, 14);
     final first = after.firstWhere((s) => s.section == 1);
     expect(first.endTime, '08:40');
     final second = after.firstWhere((s) => s.section == 2);
@@ -159,6 +159,9 @@ void main() {
     final thirteenth = after.firstWhere((s) => s.section == 13);
     expect(thirteenth.startTime, '20:30');
     expect(thirteenth.endTime, '21:10');
+    final fourteenth = after.firstWhere((s) => s.section == 14);
+    expect(fourteenth.startTime, '21:20');
+    expect(fourteenth.endTime, '22:00');
 
     // 收尾：让 fire-and-forget 的服务 FFI 操作在真实时间里跑完，
     // 再走完 fake clock 里挂着的数据库锁定时器

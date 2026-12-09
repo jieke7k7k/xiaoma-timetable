@@ -430,7 +430,7 @@ void main() {
       await pumpTimePage(tester);
       expect(find.text('（第 1–5 节）'), findsOneWidget);
       expect(find.text('（第 6–9 节）'), findsOneWidget);
-      expect(find.text('（第 10–13 节）'), findsOneWidget);
+      expect(find.text('（第 10–14 节）'), findsOneWidget);
       expect(find.text('08:00 – 12:00'), findsOneWidget);
 
       final name = tester.getRect(find.text('上午'));

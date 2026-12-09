@@ -167,7 +167,7 @@ void main() {
         ],
       );
 
-      // 横线：defaultTimeSlots 共 13 节，12 条节底线 + 2 条带底线 = 14。
+      // 横线：defaultTimeSlots 共 14 节，13 条节底线 + 2 条带底线 = 15。
       expect(
         find.byWidgetPredicate(
           (w) =>
@@ -175,9 +175,9 @@ void main() {
               w.child is ColoredBox &&
               w.height == 0.5,
         ),
-        findsNWidgets(14),
+        findsNWidgets(15),
       );
-      // 纵线：13 节 × 8 列（c <= 7，含最右边缘线）= 104。
+      // 纵线：14 节 × 8 列（c <= 7，含最右边缘线）= 112。
       expect(
         find.byWidgetPredicate(
           (w) =>
@@ -185,7 +185,7 @@ void main() {
               w.child is ColoredBox &&
               w.width == 0.5,
         ),
-        findsNWidgets(104),
+        findsNWidgets(112),
       );
       expect(tester.takeException(), isNull);
     });

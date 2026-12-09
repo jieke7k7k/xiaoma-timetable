@@ -693,7 +693,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
   /// S5：没读到作息时间时的兜底选择（WB_SPEC_266 §5）。
   ///
   /// [选择学校]进选校器（仅选校模式）：有预设用预设，无预设先明说再用 45 分钟
-  /// WB_SPEC_276 §2：未读到作息时的兜底统一为浙师大默认作息（13 节、
+  /// WB_SPEC_276 §2：未读到作息时的兜底统一为浙师大默认作息（14 节、
   /// 每节 40 分钟）；[用浙师大默认作息]直接用默认。返回选定的作息；
   /// 返回 null 表示用户取消/关掉弹窗（沿用既有作息，不再追问）。
   Future<List<TimeSlot>?> _resolveNoTimeSlots() async {
@@ -703,7 +703,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
           title: '未读到该校作息时间',
           content: const Text(
             '本次导入未读取到该校作息时间。要不要选一下学校，看看有没有预设的作息？'
-            '也可以直接按浙师大默认作息（13 节，每节 40 分钟）填入，之后可以在设置里改。',
+            '也可以直接按浙师大默认作息（14 节，每节 40 分钟）填入，之后可以在设置里改。',
           ),
           actions: [
             AppDialogAction(
@@ -744,7 +744,7 @@ class _ImportReviewPageState extends ConsumerState<ImportReviewPage> {
         return AppDialog(
           title: '该校没有预设作息',
           content: Text(
-            '「${school.name}」没有预设作息，已按浙师大默认作息（13 节，每节 40 分钟）填入，请确认。',
+            '「${school.name}」没有预设作息，已按浙师大默认作息（14 节，每节 40 分钟）填入，请确认。',
           ),
           actions: [
             AppDialogAction(

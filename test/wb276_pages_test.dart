@@ -85,7 +85,7 @@ void main() {
       ),
     );
     DbHelper.instance.useDatabaseForTest(db);
-    // createSchema 已种入默认学期（id 1，isCurrent=1，默认 13 节）：
+    // createSchema 已种入默认学期（id 1，isCurrent=1，默认 14 节）：
     // 改名「浙师大」，再加「大连」学期（14 节）与一门 13–14 节的课。
     await db.update(
       'semesters',
@@ -187,9 +187,8 @@ void main() {
       expect(find.text('大连'), findsOneWidget);
       expect(find.text('空课表'), findsOneWidget);
       expect(find.text('当前'), findsOneWidget);
-      // 浙师大与空课表都是 13 节（空课表显示默认作息），大连 14 节。
-      expect(find.textContaining('共 13 节'), findsNWidgets(2));
-      expect(find.textContaining('共 14 节'), findsOneWidget);
+      // 三行都是 14 节（空课表显示默认作息）。
+      expect(find.textContaining('共 14 节'), findsNWidgets(3));
       expect(find.textContaining('默认作息'), findsOneWidget);
       expect(find.textContaining('已设置'), findsNWidgets(2));
       // 当前学期置顶：浙师大在第一行。
@@ -217,6 +216,17 @@ void main() {
     });
 
     testWidgets('套用：弹窗逐个列出超出课程，确认后覆盖', (tester) async {
+      // WB_SPEC_279：默认改 14 节后浙师大与大连都是 14 节，直接套用不再
+      // 有超出课程；先删掉浙师大第 14 节，让源作息回到 13 节，保留
+      // 「弹窗逐个列出超出课程」的覆盖（第 14 节没有课，不会误删）。
+      await tester.runAsync(() async {
+        final container = ProviderContainer();
+        await container.read(timeSlotsProvider.future);
+        await container
+            .read(timeSlotsProvider.notifier)
+            .removeSectionAt(14);
+        container.dispose();
+      });
       await pumpPage(
         tester,
         const AllTimeSlotsPage(),
@@ -269,7 +279,7 @@ void main() {
         tester,
         const TimeSettingsPage(),
       );
-      await pumpUntil(tester, find.text('共 13 节 · 上5 下4 晚4'));
+      await pumpUntil(tester, find.text('共 14 节 · 上5 下4 晚5'));
       expect(find.text('（第 6–9 节）'), findsOneWidget);
       await scrollRowIntoView(tester, 'dismiss_slot_7');
       await tester.fling(
@@ -283,13 +293,13 @@ void main() {
       expect(find.textContaining('单节'), findsOneWidget);
       expect(find.textContaining('往前挪一节'), findsOneWidget);
       await tester.tap(find.text('确定删除'));
-      await pumpUntil(tester, find.text('共 12 节 · 上5 下3 晚4'));
+      await pumpUntil(tester, find.text('共 13 节 · 上5 下3 晚5'));
       expect(find.text('（第 6–8 节）'), findsOneWidget);
-      // 库：12 节；单节课已删；之后的课 8–9 → 7–8。
+      // 库：13 节；单节课已删；之后的课 8–9 → 7–8。
       final slots = (await tester.runAsync<List<TimeSlot>>(
         () => Dao.instance.getTimeSlots(semesterId: 1),
       ))!;
-      expect(slots.length, 12);
+      expect(slots.length, 13);
       expect(slots[6].startTime, '15:40');
       final courses = (await tester.runAsync<List<Course>>(
         () => Dao.instance.getCoursesBySemester(1),
@@ -313,7 +323,7 @@ void main() {
         tester,
         const TimeSettingsPage(),
       );
-      await pumpUntil(tester, find.text('共 13 节 · 上5 下4 晚4'));
+      await pumpUntil(tester, find.text('共 14 节 · 上5 下4 晚5'));
       // 第 10 节之后没有任何课（最晚的课到第 9 节）：删第 10 节不弹窗。
       // 晚上段默认收起，先点段头展开。
       await tester.tap(bandHeader(tester, 'evening'));
@@ -329,15 +339,22 @@ void main() {
         const Offset(-500, 0),
         1000,
       );
-      await pumpUntil(tester, find.text('共 12 节 · 上5 下4 晚3'));
+      // WB_SPEC_279：删节后列表还停在下方（第 10 节处），顶部「共 N 节」
+      // 行因 ListView 惰性构建未挂载，pumpUntil 找不到——先滚回顶部再等。
+      await tester.drag(find.byType(ListView), const Offset(0, 1000));
+      await tester.pump();
+      await pumpUntil(tester, find.text('共 13 节 · 上5 下4 晚4'));
       expect(find.text('删除第 10 节'), findsNothing);
       // 收尾：先给真实异步窗口，让删节联动（提醒重排在等 sqflite 事务锁，
       // sqflite 会给它挂 10 秒超时 Timer）彻底排空；再卸树推时钟。
       // 只 pump 不给 runAsync 窗口的话，FFI 查询完不成、Timer 一直挂着，
       // teardown 报「A Timer is still pending」。
+      // WB_SPEC_279：删第 10 节（晚间首节）时，桌面小部件刷新在删节事务后
+      // 抢锁、10 秒超时 Timer 在 drain 的 800ms 假时钟内等不到释放，
+      // 卸树后须再推 60 秒假时钟让它超时落袋（wb266 同款收尾）。
       await drainAsync(tester, rounds: 10);
       await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(seconds: 60));
     });
 
     testWidgets('目标模式删节：只改目标学期，当前学期不动', (tester) async {
@@ -369,7 +386,7 @@ void main() {
       final current = (await tester.runAsync<List<TimeSlot>>(
         () => Dao.instance.getTimeSlots(semesterId: 1),
       ))!;
-      expect(current.length, 13);
+      expect(current.length, 14);
       final currentSemester = (await tester.runAsync<Semester?>(
         () => Dao.instance.getCurrentSemester(),
       ))!;
@@ -427,8 +444,14 @@ void main() {
 
     testWidgets('超出提示条：点进去看到课程名与节次', (tester) async {
       // 先把大连套成 13 节（源浙师大），晚课 13–14 节随之超出。
+      // WB_SPEC_279：默认改 14 节后直接套用不再有超出课程，先删掉
+      // 浙师大第 14 节（没有课），让源作息回到 13 节。
       await tester.runAsync(() async {
         final container = ProviderContainer();
+        await container.read(timeSlotsProvider.future);
+        await container
+            .read(timeSlotsProvider.notifier)
+            .removeSectionAt(14);
         await container
             .read(timeSlotsProvider.notifier)
             .applySlotsFromSemester(

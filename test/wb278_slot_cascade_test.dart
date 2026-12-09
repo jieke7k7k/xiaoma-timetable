@@ -25,20 +25,23 @@ import 'package:xiaoma_timetable/utils/slot_cascade.dart';
 void main() {
   group('planSlotCascade 纯函数', () {
     /// 用户现场（2026-12-09 截图）：13 节，晚上从第 10 节 18:50 起。
-    List<TimeSlot> screenshotSlots() {
-      final out = <TimeSlot>[];
-      for (final s in defaultTimeSlots) {
-        if (s.section < 10) {
-          out.add(s);
-        } else if (s.section > 10) {
-          out.add(s.copyWith(section: s.section - 1));
-        }
-      }
-      out.add(
-        const TimeSlot(section: 13, startTime: '21:20', endTime: '22:00'),
-      );
-      return out;
-    }
+    /// WB_SPEC_279：显式 13 节字面表——旧默认只有 13 节，279 后默认改 14 节，
+    /// 再由 defaultTimeSlots 推导会产出重复的第 13 节，故写死字面值。
+    List<TimeSlot> screenshotSlots() => const [
+          TimeSlot(section: 1, startTime: '08:00', endTime: '08:40'),
+          TimeSlot(section: 2, startTime: '08:50', endTime: '09:30'),
+          TimeSlot(section: 3, startTime: '09:40', endTime: '10:20'),
+          TimeSlot(section: 4, startTime: '10:30', endTime: '11:10'),
+          TimeSlot(section: 5, startTime: '11:20', endTime: '12:00'),
+          TimeSlot(section: 6, startTime: '14:00', endTime: '14:40'),
+          TimeSlot(section: 7, startTime: '14:50', endTime: '15:30'),
+          TimeSlot(section: 8, startTime: '15:40', endTime: '16:20'),
+          TimeSlot(section: 9, startTime: '16:30', endTime: '17:10'),
+          TimeSlot(section: 10, startTime: '18:50', endTime: '19:30'),
+          TimeSlot(section: 11, startTime: '19:40', endTime: '20:20'),
+          TimeSlot(section: 12, startTime: '20:30', endTime: '21:10'),
+          TimeSlot(section: 13, startTime: '21:20', endTime: '22:00'),
+        ];
 
     test('晚上改第 10 节结束 19:30 → 18:50，11-13 各平移 -40，时长间隔不变', () {
       final plan = planSlotCascade(
@@ -89,7 +92,7 @@ void main() {
       expect(plan.needsConfirm, isFalse);
     });
 
-    test('改第 5 节结束时 6-9 节不动；改第 9 节结束时 10-13 节不动', () {
+    test('改第 5 节结束时 6-9 节不动；改第 9 节结束时 10-14 节不动', () {
       final plan5 = planSlotCascade(
         slots: defaultTimeSlots,
         section: 5,
@@ -110,17 +113,17 @@ void main() {
       expect(plan9.isSingleSave, isTrue);
     });
 
-    test('改段内最后一节（第 13 / 5 / 9 节）时直接保存不弹窗', () {
-      final plan13 = planSlotCascade(
+    test('改段内最后一节（第 14 / 5 / 9 节）时直接保存不弹窗', () {
+      final plan14 = planSlotCascade(
         slots: defaultTimeSlots,
-        section: 13,
-        updated: const TimeSlot(section: 13, startTime: '20:30', endTime: '21:20'),
+        section: 14,
+        updated: const TimeSlot(section: 14, startTime: '21:20', endTime: '22:10'),
         lunchAfterSection: 5,
         dinnerAfterSection: 9,
       );
-      expect(plan13.shifts, isEmpty);
-      expect(plan13.isSingleSave, isTrue);
-      expect(plan13.blockedReason, isNull);
+      expect(plan14.shifts, isEmpty);
+      expect(plan14.isSingleSave, isTrue);
+      expect(plan14.blockedReason, isNull);
     });
 
     test('非默认分段点（午间 4、晚间 8）：改第 5 节只动 6-8 节', () {
@@ -160,16 +163,21 @@ void main() {
     });
 
     test('23:59 闭区间边界：平移后结束恰好等于 23:59 通过，> 1439 拦截', () {
+      // WB_SPEC_279：默认 14 节，改第 12 节时 13、14 两节都顺延；
+      // Δ=+119 时第 14 节结束恰好 23:59（22:00 + 119 分）。
       final ok = planSlotCascade(
         slots: defaultTimeSlots,
         section: 12,
-        updated: const TimeSlot(section: 12, startTime: '19:40', endTime: '23:09'),
+        updated: const TimeSlot(section: 12, startTime: '19:40', endTime: '22:19'),
         lunchAfterSection: 5,
         dinnerAfterSection: 9,
       );
       expect(ok.blockedReason, isNull);
-      expect(ok.shiftedSlots.single.startTime, '23:19');
-      expect(ok.shiftedSlots.single.endTime, '23:59');
+      expect(ok.shiftedSlots.length, 2);
+      expect(ok.shiftedSlots[0].startTime, '22:29');
+      expect(ok.shiftedSlots[0].endTime, '23:09');
+      expect(ok.shiftedSlots[1].startTime, '23:19');
+      expect(ok.shiftedSlots[1].endTime, '23:59');
       final over = planSlotCascade(
         slots: defaultTimeSlots,
         section: 12,
@@ -348,20 +356,23 @@ void main() {
     });
 
     /// 用户现场（2026-12-09 截图）：13 节，晚上从第 10 节 18:50 起。
-    List<TimeSlot> screenshotSlots() {
-      final out = <TimeSlot>[];
-      for (final s in defaultTimeSlots) {
-        if (s.section < 10) {
-          out.add(s);
-        } else if (s.section > 10) {
-          out.add(s.copyWith(section: s.section - 1));
-        }
-      }
-      out.add(
-        const TimeSlot(section: 13, startTime: '21:20', endTime: '22:00'),
-      );
-      return out;
-    }
+    /// WB_SPEC_279：显式 13 节字面表——旧默认只有 13 节，279 后默认改 14 节，
+    /// 再由 defaultTimeSlots 推导会产出重复的第 13 节，故写死字面值。
+    List<TimeSlot> screenshotSlots() => const [
+          TimeSlot(section: 1, startTime: '08:00', endTime: '08:40'),
+          TimeSlot(section: 2, startTime: '08:50', endTime: '09:30'),
+          TimeSlot(section: 3, startTime: '09:40', endTime: '10:20'),
+          TimeSlot(section: 4, startTime: '10:30', endTime: '11:10'),
+          TimeSlot(section: 5, startTime: '11:20', endTime: '12:00'),
+          TimeSlot(section: 6, startTime: '14:00', endTime: '14:40'),
+          TimeSlot(section: 7, startTime: '14:50', endTime: '15:30'),
+          TimeSlot(section: 8, startTime: '15:40', endTime: '16:20'),
+          TimeSlot(section: 9, startTime: '16:30', endTime: '17:10'),
+          TimeSlot(section: 10, startTime: '18:50', endTime: '19:30'),
+          TimeSlot(section: 11, startTime: '19:40', endTime: '20:20'),
+          TimeSlot(section: 12, startTime: '20:30', endTime: '21:10'),
+          TimeSlot(section: 13, startTime: '21:20', endTime: '22:00'),
+        ];
 
     Future<void> writeSlotsList(int semesterId, List<TimeSlot> slots) async {
       await Dao.instance.deleteAllTimeSlots(semesterId: semesterId);
@@ -486,7 +497,7 @@ void main() {
       // 当前学期 state 一行不动。
       final after = container.read(timeSlotsProvider).value!;
       expect(after.singleWhere((s) => s.section == 10).endTime, '18:40');
-      expect(after.singleWhere((s) => s.section == 11).startTime, '18:50');
+      expect(after.singleWhere((s) => s.section == 11).startTime, '18:45');
     });
 
     test('先校验再物化：空学期被拦截时 time_slots 表仍无记录', () async {
@@ -536,13 +547,15 @@ void main() {
           );
       expect(plan?.blockedReason, isNull);
       final stored = await Dao.instance.getTimeSlots(semesterId: otherId);
-      expect(stored.length, 13);
+      expect(stored.length, 14);
       final bySection = {for (final s in stored) s.section: s};
       expect(bySection[10]!.endTime, '18:30');
-      expect(bySection[11]!.startTime, '18:40');
-      expect(bySection[11]!.endTime, '19:20');
+      expect(bySection[11]!.startTime, '18:35');
+      expect(bySection[11]!.endTime, '19:15');
       expect(bySection[12]!.startTime, '19:30');
       expect(bySection[13]!.endTime, '21:00');
+      expect(bySection[14]!.startTime, '21:10');
+      expect(bySection[14]!.endTime, '21:50');
       // 其余节次是物化进来的默认作息。
       expect(bySection[1]!.startTime, '08:00');
       expect(bySection[9]!.endTime, '17:10');

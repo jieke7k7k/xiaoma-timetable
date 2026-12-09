@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../database/db_helper.dart';
 import '../models/course.dart';
 import '../models/course_override.dart';
 import '../models/time_slot.dart';
@@ -257,11 +258,11 @@ class _CourseOverridePageState extends ConsumerState<CourseOverridePage> {
 
     final slots = ref.watch(timeSlotsProvider).value ?? [];
     // 与编辑页同一份节次数据源（WB_SPEC_232 第 5.3 节：三处表单复用同一套构造器）
-    // 作息未读出时回退 13 个空节次，与 DB 种子一致（Kimi 复审低：四处回退值统一为 13）
+    // 作息未读出时回退默认节数的空节次，与 DB 种子一致（Kimi 复审低：四处回退值统一为默认节数）
     final sectionSlots = slots.isNotEmpty
         ? slots
         : [
-            for (var s = 1; s <= 13; s++)
+            for (var s = 1; s <= defaultTimeSlots.length; s++)
               TimeSlot(section: s, startTime: '', endTime: ''),
           ];
     final seg = ref.watch(segmentSettingsProvider).value;

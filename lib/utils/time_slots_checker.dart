@@ -78,7 +78,7 @@ class TimeSlotsChecker {
   /// 上午 5 节、下午 4 节、晚上 3 节，每节 45 分钟。
   ///
   /// WB_SPEC_276 §2：本常量保留（测试与历史引用），但不再是任何路径的
-  /// 回退值——全局默认、兜底作息统一为浙师大 13 节 [defaultTimeSlots]。
+  /// 回退值——全局默认、兜底作息统一为浙师大 14 节 [defaultTimeSlots]。
   static const generic45MinSlots = <TimeSlot>[
     TimeSlot(section: 1, startTime: '08:00', endTime: '08:45'),
     TimeSlot(section: 2, startTime: '08:50', endTime: '09:35'),
@@ -95,7 +95,7 @@ class TimeSlotsChecker {
   ];
 
   /// S5：选校器里挑到的学校的作息——有预设用预设，无预设用浙师大默认
-  /// 作息（WB_SPEC_276 §2：13 节、每节 40 分钟，不再用 45 分钟通用默认）。
+  /// 作息（WB_SPEC_276 §2：14 节、每节 40 分钟，不再用 45 分钟通用默认）。
   /// 调用方用 [hadPreset] 判断要不要先跟用户明说「该校没有预设」。
   /// 返回的是 [defaultTimeSlots] 的拷贝，调用方不得原地改它。
   static ({List<TimeSlot> slots, bool hadPreset}) resolvePickedSchoolSlots(

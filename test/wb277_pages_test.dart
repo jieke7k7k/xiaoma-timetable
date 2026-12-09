@@ -14,8 +14,9 @@ import 'helpers/pump_helpers.dart';
 /// WB_SPEC_277 §2：管理页「恢复默认」widget 测试。
 ///
 /// 覆盖：
-/// 1. 点「浙师大」行「恢复默认」→ 弹窗列出节次变化（药物波谱分析
-///    10–10 → 11–11，钟点 18:50–19:30）→ 确认后列表刷新、该行变
+/// 1. 点「浙师大」行「恢复默认」→ 弹窗列出对不上默认作息的课（药物波谱分析
+///    10–10、职业生涯规划 10–11，旧第 10 节 18:50–19:30 在新默认作息里
+///    没有整节相同的节次，按规格保持原节次）→ 确认后列表刷新、该行变
 ///    「默认作息」，大连行与课程不动；
 /// 2. 取消则不动（作息与课程一行不改）。
 void main() {
@@ -49,20 +50,23 @@ void main() {
 
   /// 截图现场（2026-12-08）：13 节，晚上第一节 18:00–18:40 被删，
   /// 末尾多一节 21:20–22:00；晚上从第 10 节 18:50 起。
-  List<TimeSlot> screenshotSlots() {
-    final out = <TimeSlot>[];
-    for (final s in defaultTimeSlots) {
-      if (s.section < 10) {
-        out.add(s);
-      } else if (s.section > 10) {
-        out.add(s.copyWith(section: s.section - 1));
-      }
-    }
-    out.add(
-      TimeSlot(section: 13, startTime: '21:20', endTime: '22:00'),
-    );
-    return out;
-  }
+  /// WB_SPEC_279：显式 13 节字面表——旧默认只有 13 节，279 后默认改 14 节，
+  /// 再由 defaultTimeSlots 推导会产出重复的第 13 节，故写死字面值。
+  List<TimeSlot> screenshotSlots() => const [
+        TimeSlot(section: 1, startTime: '08:00', endTime: '08:40'),
+        TimeSlot(section: 2, startTime: '08:50', endTime: '09:30'),
+        TimeSlot(section: 3, startTime: '09:40', endTime: '10:20'),
+        TimeSlot(section: 4, startTime: '10:30', endTime: '11:10'),
+        TimeSlot(section: 5, startTime: '11:20', endTime: '12:00'),
+        TimeSlot(section: 6, startTime: '14:00', endTime: '14:40'),
+        TimeSlot(section: 7, startTime: '14:50', endTime: '15:30'),
+        TimeSlot(section: 8, startTime: '15:40', endTime: '16:20'),
+        TimeSlot(section: 9, startTime: '16:30', endTime: '17:10'),
+        TimeSlot(section: 10, startTime: '18:50', endTime: '19:30'),
+        TimeSlot(section: 11, startTime: '19:40', endTime: '20:20'),
+        TimeSlot(section: 12, startTime: '20:30', endTime: '21:10'),
+        TimeSlot(section: 13, startTime: '21:20', endTime: '22:00'),
+      ];
 
   Future<void> writeSlotsList(int semesterId, List<TimeSlot> slots) async {
     await Dao.instance.deleteAllTimeSlots(semesterId: semesterId);
@@ -133,7 +137,7 @@ void main() {
   }
 
   group('管理页「恢复默认」', () {
-    testWidgets('弹窗列出节次变化，确认后该行变「默认作息」，大连不动',
+    testWidgets('弹窗列出对不上默认的课，确认后该行变「默认作息」，大连不动',
         (tester) async {
       await pumpPage(tester);
       await pumpUntil(tester, find.text('浙师大'));
@@ -146,10 +150,11 @@ void main() {
       );
       await tester.pump();
       await pumpUntil(tester, find.text('恢复默认作息'));
-      // 弹窗列出节次变化与钟点。
-      expect(find.textContaining('药物波谱分析'), findsOneWidget);
-      expect(find.textContaining('第 10–10 节 → 第 11–11 节'), findsOneWidget);
-      expect(find.textContaining('18:50–19:30'), findsOneWidget);
+      // 弹窗：没有可调整节次的课，两门课都因钟点对不上默认作息而保持原节次。
+      expect(find.textContaining('没有课程或调课需要调整节次'), findsOneWidget);
+      expect(find.textContaining('时间对不上默认作息，保持原节次'), findsOneWidget);
+      expect(find.textContaining('药物波谱分析（第 10–10 节）'), findsOneWidget);
+      expect(find.textContaining('职业生涯规划（第 10–11 节）'), findsOneWidget);
       await tester.tap(find.text('确定恢复'));
       await pumpUntil(
         tester,
@@ -158,7 +163,7 @@ void main() {
       // 列表刷新：浙师大行变「默认作息」，大连行仍「已设置」。
       expect(find.textContaining('默认作息'), findsOneWidget);
       expect(find.textContaining('已设置'), findsOneWidget);
-      // 库：浙师大作息已清，课映回 11 节；大连一行不动。
+      // 库：浙师大作息已清，课保持原节次；大连一行不动。
       final ownSlots = (await tester.runAsync<List<TimeSlot>>(
         () => Dao.instance.getTimeSlots(semesterId: 1),
       ))!;
@@ -175,7 +180,7 @@ void main() {
               .singleWhere((c) => c.name == '药物波谱分析')
               .endSection,
         ),
-        (11, 11),
+        (10, 10),
       );
       final dalianSlots = (await tester.runAsync<List<TimeSlot>>(
         () => Dao.instance.getTimeSlots(semesterId: dalianId),

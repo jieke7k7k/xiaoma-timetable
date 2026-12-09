@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../database/db_helper.dart';
 import '../main.dart';
 import '../models/course.dart';
 import '../models/time_slot.dart';
@@ -132,8 +133,9 @@ class _SelectTimeSheetState extends ConsumerState<_SelectTimeSheet> {
     final totalWeeks = semester?.totalWeeks ?? 20;
 
     final sorted = [...slots]..sort((a, b) => a.section.compareTo(b.section));
-    // 作息未读出时回退 13 节，与 DB 种子一致（Kimi 复审低：四处回退值统一为 13）
-    final sectionCount = sorted.isNotEmpty ? sorted.last.section : 13;
+    // 作息未读出时回退默认节数，与 DB 种子一致（Kimi 复审低：四处回退值统一为默认节数）
+    final sectionCount =
+        sorted.isNotEmpty ? sorted.last.section : defaultTimeSlots.length;
     final slotMap = {for (final s in sorted) s.section: s};
 
     // 分隔带：午间/晚间按分段点落在第 X 节之后（弹层只做时间参考，
@@ -233,7 +235,7 @@ class _SelectTimeSheetState extends ConsumerState<_SelectTimeSheet> {
               ],
             ),
           ),
-          // 迷你网格：纵向可滚（13 节 + 2 条分隔带放不下时）
+          // 迷你网格：纵向可滚（默认节数 + 2 条分隔带放不下时）
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {

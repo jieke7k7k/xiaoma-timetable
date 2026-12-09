@@ -217,13 +217,13 @@ void main() {
       await pumpPage(tester, home: const TimeSettingsPage());
       // 组标题留在框外（不再当框标题）
       expect(find.text('上下课时间（点击时间可修改）'), findsOneWidget);
-      // 节次范围按实际分段点算：上午 1–5、下午 6–9、晚上 10–13（默认 13 节）
+      // 节次范围按实际分段点算：上午 1–5、下午 6–9、晚上 10–14（默认 14 节）
       expect(find.text('（第 1–5 节）'), findsOneWidget);
       expect(find.text('（第 6–9 节）'), findsOneWidget);
-      expect(find.text('（第 10–13 节）'), findsOneWidget);
+      expect(find.text('（第 10–14 节）'), findsOneWidget);
       expect(find.text('08:00 – 12:00'), findsOneWidget);
       expect(find.text('14:00 – 17:10'), findsOneWidget);
-      expect(find.text('18:00 – 21:10'), findsOneWidget);
+      expect(find.text('18:00 – 22:00'), findsOneWidget);
       // 左侧名称在右侧时间左边（左右分栏，不是上下堆叠）
       final name = tester.getTopLeft(find.text('上午'));
       final time = tester.getTopLeft(find.text('08:00 – 12:00'));

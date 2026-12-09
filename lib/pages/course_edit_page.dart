@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../database/db_helper.dart';
 import '../main.dart';
 import '../models/course.dart';
 import '../models/time_slot.dart';
@@ -872,12 +873,12 @@ class _CourseEditPageState extends ConsumerState<CourseEditPage> {
     }
     final slots = ref.watch(timeSlotsProvider).value ?? [];
     // 节次选项的数据源与「在课表上选」的迷你网格共用这一份：
-    // 正常情况就是学期作息表的 13 节；作息还没读出来时退化成 13 个空节次，
-    // 与 DB 种子一致（草稿弹窗同款回退；Kimi 复审低：四处回退值统一为 13）
+    // 正常情况就是学期作息表的节数；作息还没读出来时退化成默认节数的空节次，
+    // 与 DB 种子一致（草稿弹窗同款回退；Kimi 复审低：四处回退值统一为默认节数）
     final sectionSlots = slots.isNotEmpty
         ? slots
         : [
-            for (var s = 1; s <= 13; s++)
+            for (var s = 1; s <= defaultTimeSlots.length; s++)
               TimeSlot(section: s, startTime: '', endTime: ''),
           ];
     // 分段点（午间/晚间）决定节次抽屉里的分隔行插在哪一节之后

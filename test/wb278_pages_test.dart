@@ -36,20 +36,23 @@ void main() {
   late int otherId;
 
   /// 用户现场（2026-12-09 截图）：13 节，晚上从第 10 节 18:50 起。
-  List<TimeSlot> screenshotSlots() {
-    final out = <TimeSlot>[];
-    for (final s in defaultTimeSlots) {
-      if (s.section < 10) {
-        out.add(s);
-      } else if (s.section > 10) {
-        out.add(s.copyWith(section: s.section - 1));
-      }
-    }
-    out.add(
-      const TimeSlot(section: 13, startTime: '21:20', endTime: '22:00'),
-    );
-    return out;
-  }
+  /// WB_SPEC_279：显式 13 节字面表——旧默认只有 13 节，279 后默认改 14 节，
+  /// 再由 defaultTimeSlots 推导会产出重复的第 13 节，故写死字面值。
+  List<TimeSlot> screenshotSlots() => const [
+        TimeSlot(section: 1, startTime: '08:00', endTime: '08:40'),
+        TimeSlot(section: 2, startTime: '08:50', endTime: '09:30'),
+        TimeSlot(section: 3, startTime: '09:40', endTime: '10:20'),
+        TimeSlot(section: 4, startTime: '10:30', endTime: '11:10'),
+        TimeSlot(section: 5, startTime: '11:20', endTime: '12:00'),
+        TimeSlot(section: 6, startTime: '14:00', endTime: '14:40'),
+        TimeSlot(section: 7, startTime: '14:50', endTime: '15:30'),
+        TimeSlot(section: 8, startTime: '15:40', endTime: '16:20'),
+        TimeSlot(section: 9, startTime: '16:30', endTime: '17:10'),
+        TimeSlot(section: 10, startTime: '18:50', endTime: '19:30'),
+        TimeSlot(section: 11, startTime: '19:40', endTime: '20:20'),
+        TimeSlot(section: 12, startTime: '20:30', endTime: '21:10'),
+        TimeSlot(section: 13, startTime: '21:20', endTime: '22:00'),
+      ];
 
   Future<void> writeSlotsList(int semesterId, List<TimeSlot> slots) async {
     await Dao.instance.deleteAllTimeSlots(semesterId: semesterId);
@@ -319,6 +322,10 @@ void main() {
       await drainAsync(tester, rounds: 10);
       // 重读后显示新时间（重读期间短暂全屏转圈，等新时间出现再断言），
       // 且没有误报保存失败。
+      // WB_SPEC_279：目标模式重读会把 ListView 换成转圈再重建，
+      // 晚上段的展开态随 _BandTileState 一起丢掉（白天默认只展开当前段），
+      // 须重新点开晚上段，第 11 节 19:00 的时间片才挂载。
+      await ensureEveningExpanded(tester);
       await pumpUntil(tester, find.text('19:00'));
       expect(find.textContaining('保存失败'), findsNothing);
       final stored = await readSlots(tester, otherId);

@@ -3575,7 +3575,7 @@ class _SelectionHandleState extends State<_SelectionHandle>
 ///
 /// 悬浮在顶栏正下方、水平居中，不参与布局（课表高度不变）；进编辑模式
 /// 时下滑淡入（200ms easeOut），停留 3 秒后淡出（250ms），右侧 × 可
-/// 手动关闭。不常驻，不用 SnackBar（挡第 12–13 节）。
+/// 手动关闭。不常驻，不用 SnackBar（挡第 13–14 节）。
 class EditModeToast extends StatefulWidget {
   const EditModeToast({super.key, required this.onDismiss});
 

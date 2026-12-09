@@ -252,12 +252,12 @@ void main() {
     await endTest(tester);
   });
 
-  testWidgets('迷你网格用 timeSlotsProvider 的实际节次（13 节），不是写死 13 以外',
+  testWidgets('迷你网格用 timeSlotsProvider 的实际节次（14 节），不是写死 14 以外',
       (tester) async {
     await openSheet(tester);
-    // DB 种子是 13 节：第 13 节的格子存在，第 14 节不存在
-    expect(find.byKey(const ValueKey('mini-cell-7-13')), findsOneWidget);
-    expect(find.byKey(const ValueKey('mini-cell-7-14')), findsNothing);
+    // DB 种子是 14 节：第 14 节的格子存在，第 15 节不存在
+    expect(find.byKey(const ValueKey('mini-cell-7-14')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mini-cell-7-15')), findsNothing);
     await endTest(tester);
   });
 
