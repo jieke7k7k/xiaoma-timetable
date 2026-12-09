@@ -411,30 +411,107 @@ class _TimeSettingsPageState extends ConsumerState<TimeSettingsPage> {
 
   Future<void> _pickTime(TimeSlot slot, bool isStart) async {
     if (_busy) return;
-    final initial =
-        _parseTimeOfDay(isStart ? slot.startTime : slot.endTime);
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: initial,
-      helpText: isStart ? '第 ${slot.section} 节上课时间' : '第 ${slot.section} 节下课时间',
-    );
-    if (picked == null) return;
-    final text =
-        '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-    final updated = isStart
-        ? slot.copyWith(startTime: text)
-        : slot.copyWith(endTime: text);
+    // WB_SPEC_278 §1.2：全链路锁——入口即置 true（不 setState，时间块
+    // 点按时重查即可，与 _confirmDeleteSection 同口径），覆盖
+    // showTimePicker、预演、确认弹窗、落库、目标模式 _loadTarget()；
+    // 取消、校验拦截、弹窗取消、落库异常、重读异常等所有路径都在
+    // finally 里释放，不留卡死。
+    _busy = true;
     try {
-      await ref.read(timeSlotsProvider.notifier).updateSlot(
-            updated,
+      final initial =
+          _parseTimeOfDay(isStart ? slot.startTime : slot.endTime);
+      final picked = await showTimePicker(
+        context: context,
+        initialTime: initial,
+        helpText: isStart ? '第 ${slot.section} 节上课时间' : '第 ${slot.section} 节下课时间',
+      );
+      if (picked == null) return;
+      final text =
+          '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+      final updated = isStart
+          ? slot.copyWith(startTime: text)
+          : slot.copyWith(endTime: text);
+      // WB_SPEC_278 §1.2：校验与预演在写库之前——拦截时一行不写、不弹窗。
+      final plan = await ref.read(timeSlotsProvider.notifier).previewSlotCascade(
+            section: slot.section,
+            updated: updated,
             semesterId: widget.semesterId,
           );
-      // 目标模式：provider 只写库不动 state，本地重读刷新。
-      if (_isTarget) await _loadTarget();
+      if (plan == null || plan.isSingleSave) {
+        // Δ = 0、段内最后一节、脏数据回退：按现状单节保存，不弹窗。
+        await _saveSingleSlot(updated);
+        return;
+      }
+      if (plan.blockedReason != null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(plan.blockedReason!)),
+          );
+        }
+        return;
+      }
+      if (!mounted) return;
+      final message = StringBuffer();
+      for (final shift in plan.shifts) {
+        message.writeln(
+          '第 ${shift.newSlot.section} 节：${shift.oldSlot.startTime}–${shift.oldSlot.endTime} → ${shift.newSlot.startTime}–${shift.newSlot.endTime}',
+        );
+      }
+      message.writeln('每节时长和间隔不变；只改时间，不改课程节次');
+      final ok = await showAppConfirmDialog(
+        context,
+        title: '第 ${slot.section} 节改为 ${updated.startTime}–${updated.endTime}',
+        message: message.toString().trimRight(),
+        confirmLabel: '确认顺延',
+      );
+      if (ok != true) return;
+      // 确认后、事务前重读最新作息再算一次方案（applySlotCascade 内重算）；
+      // 重算后被拦截时同样一行不写，报拦截原因。
+      final applied = await ref
+          .read(timeSlotsProvider.notifier)
+          .applySlotCascade(
+            section: slot.section,
+            updated: updated,
+            semesterId: widget.semesterId,
+          );
+      if (applied?.blockedReason != null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(applied!.blockedReason!)),
+          );
+        }
+        return;
+      }
+      // 目标模式：provider 只写库不动 state，本地重读刷新；重读失败
+      // 不误报「保存失败」（保存成功就是成功）。
+      if (_isTarget) {
+        try {
+          await _loadTarget();
+        } catch (_) {
+          // 页面自身的 _targetError + 重试入口会接住。
+        }
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('保存失败：$e')));
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// WB_SPEC_278：单节保存（Δ = 0 / 段内最后一节 / 脏数据回退）走
+  /// updateSlot 原路；目标模式重读失败不误报「保存失败」。
+  Future<void> _saveSingleSlot(TimeSlot updated) async {
+    await ref
+        .read(timeSlotsProvider.notifier)
+        .updateSlot(updated, semesterId: widget.semesterId);
+    if (_isTarget) {
+      try {
+        await _loadTarget();
+      } catch (_) {
+        // 同上：重读失败不误报保存失败。
       }
     }
   }

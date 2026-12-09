@@ -32,6 +32,10 @@ class Dao {
   static Future<void> Function(CourseOverride override)?
       debugBeforeUpdateOverride;
 
+  /// 测试替身（WB_SPEC_278）：非空时在每次 [updateTimeSlot] 写库前调用，
+  /// 抛错即可验证「顺延」整批回滚。生产环境恒为 null。
+  static Future<void> Function(TimeSlot slot)? debugBeforeUpdateTimeSlot;
+
   /// 统一捕获底层数据库异常：原始异常仅打日志，向上抛出友好中文 [DaoException]（C24）。
   /// 业务前置校验抛出的 [ArgumentError] / [StateError] 原样向上传递。
   Future<T> _guard<T>(String action, Future<T> Function() fn) async {
@@ -204,6 +208,8 @@ class Dao {
     required int semesterId,
     DatabaseExecutor? txn,
   }) => _guard('保存节次时间', () async {
+    final hook = debugBeforeUpdateTimeSlot;
+    if (hook != null) await hook(slot);
     final db = txn ?? await _db;
     await db.insert(
       'time_slots',

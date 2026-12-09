@@ -19,6 +19,7 @@ import '../services/widget_service.dart';
 import '../ui/grid_metrics.dart';
 import '../utils/app_haptics.dart';
 import '../utils/section_removal.dart';
+import '../utils/slot_cascade.dart';
 import '../utils/slot_reset.dart';
 import '../utils/week_calc.dart';
 
@@ -298,6 +299,94 @@ class TimeSlotsNotifier extends AsyncNotifier<List<TimeSlot>> {
       // 作息变了 → 统一联动：重排提醒 + 重建常驻通知并排链 + 刷新小组件（见类注释）
       _notifyDataChanged();
     }
+  }
+
+  /// WB_SPEC_278 §1：改一节时间、同段后面的节自动顺延——改前预演（只读，不写库）。
+  ///
+  /// 校验与预演在写库之前：拦截时目标学期 time_slots 表一行不写。
+  /// 返回 null 表示 provider 不可用（state.hasError / 无学期），调用方按现状单节保存。
+  Future<SlotCascadePlan?> previewSlotCascade({
+    required int section,
+    required TimeSlot updated,
+    int? semesterId,
+  }) async {
+    if (state.hasError) return null;
+    final target = semesterId ?? _currentSemesterId();
+    if (target == null) return null;
+    final isCurrent = target == _currentSemesterId();
+    final slots = isCurrent
+        ? (state.value ?? await future)
+        : await Dao.instance.getTimeSlotsOrDefault(semesterId: target);
+    final seg = await ref.read(segmentSettingsProvider.future);
+    return planSlotCascade(
+      slots: slots,
+      section: section,
+      updated: updated,
+      lunchAfterSection: seg.lunchAfterSection,
+      dinnerAfterSection: seg.dinnerAfterSection,
+    );
+  }
+
+  /// WB_SPEC_278 §1：执行顺延（确认后的落库）。
+  ///
+  /// 确认后、事务前重读最新作息与分段点再算一次方案并重校验，以重算结果
+  /// 为准写库；重算后被拦截时同样一行不写，返回带 blockedReason 的方案。
+  /// 单节保存（Δ = 0 / 段内最后一节 / 脏数据回退）走 updateSlot 原路。
+  /// 级联时物化与写库在同一个事务里：目标学期无作息时先落库底本，再写
+  /// 被改节 + 全部顺延节；任一步抛错整体回滚。目标不是当前学期时只写库、
+  /// 不动本 provider 的 state（与 updateSlotsBatch 同口径）。
+  Future<SlotCascadePlan?> applySlotCascade({
+    required int section,
+    required TimeSlot updated,
+    int? semesterId,
+  }) async {
+    if (state.hasError) return null;
+    final target = semesterId ?? _currentSemesterId();
+    if (target == null) return null;
+    final isCurrent = target == _currentSemesterId();
+    final list = isCurrent
+        ? (state.value ?? await future)
+        : await Dao.instance.getTimeSlotsOrDefault(semesterId: target);
+    final seg = await ref.read(segmentSettingsProvider.future);
+    final plan = planSlotCascade(
+      slots: list,
+      section: section,
+      updated: updated,
+      lunchAfterSection: seg.lunchAfterSection,
+      dinnerAfterSection: seg.dinnerAfterSection,
+    );
+    if (plan.blockedReason != null) return plan;
+    if (plan.isSingleSave) {
+      await updateSlot(updated, semesterId: target);
+      return plan;
+    }
+    final stored = await Dao.instance.getTimeSlots(semesterId: target);
+    final needsMaterialize = stored.isEmpty;
+    final base = isCurrent ? list : defaultTimeSlots;
+    await Dao.instance.runInTransaction((txn) async {
+      if (needsMaterialize) {
+        for (final s in base) {
+          await Dao.instance.updateTimeSlot(s, semesterId: target, txn: txn);
+        }
+      }
+      await Dao.instance.updateTimeSlot(updated, semesterId: target, txn: txn);
+      for (final s in plan.shiftedSlots) {
+        await Dao.instance.updateTimeSlot(s, semesterId: target, txn: txn);
+      }
+    });
+    // 目标不是当前学期时只写库，不动本 provider 的 state。
+    if (!isCurrent) return plan;
+    final bySection = <int, TimeSlot>{
+      for (final s in list) s.section: s,
+      updated.section: updated,
+      for (final s in plan.shiftedSlots) s.section: s,
+    };
+    final nextList = bySection.values.toList()
+      ..sort((a, b) => a.section.compareTo(b.section));
+    state = AsyncData(nextList);
+    // 作息变了 → 统一联动（见类注释）
+    _notifyDataChanged();
+    return plan;
   }
 
   /// 增加一节（末尾追加）：开始 = 上一节结束 + 10 分钟课间，时长沿用上一节；
