@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:xiaoma_timetable/database/dao.dart';
 import 'package:xiaoma_timetable/database/db_helper.dart';
@@ -8,12 +9,16 @@ import 'package:xiaoma_timetable/models/course.dart';
 import 'package:xiaoma_timetable/models/school_entry.dart';
 import 'package:xiaoma_timetable/models/semester.dart';
 import 'package:xiaoma_timetable/models/time_slot.dart';
+import 'package:xiaoma_timetable/models/ui_settings.dart';
 import 'package:xiaoma_timetable/pages/all_time_slots_page.dart';
 import 'package:xiaoma_timetable/pages/import_review_page.dart';
+import 'package:xiaoma_timetable/pages/share_image_page.dart';
+import 'package:xiaoma_timetable/pages/week_view_page.dart';
 import 'package:xiaoma_timetable/providers/providers.dart';
 import 'package:xiaoma_timetable/ui/app_select_field.dart';
 import 'package:xiaoma_timetable/utils/slot_cascade.dart';
 import 'package:xiaoma_timetable/utils/slot_reset.dart';
+import 'package:xiaoma_timetable/utils/sunday_dialog.dart';
 import 'package:xiaoma_timetable/utils/time_slots_checker.dart';
 import 'package:xiaoma_timetable/widgets/draft_edit_dialog.dart';
 
@@ -30,6 +35,7 @@ import 'helpers/pump_helpers.dart';
 /// - 大连《Whm》已存 14 节作息不受默认改动影响；
 /// - 278 顺延在 14 节下的边界：13 节顺延受 23:59 拦截、不造第 15 节、
 ///   第 9 节不动第 10 节。
+/// - 分享图与周视图 14 节自适应：第 14 节起止完整显示、无溢出。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -81,10 +87,8 @@ void main() {
     });
 
     test('相邻节次间隔为 §2 表推导出的 13 个数', () {
-      // 注意：§2 间隔表写的是 70 分钟（第 9→10 节），但 §2 时间表本身
-      // 第 9 节 17:10 下课、第 10 节 18:00 上课，相减只有 50 分钟；
-      // 晚间带子 17:10–18:00 也是 50 分钟。以时间表（用户截图地面真相）
-      // 为准，70 是规格笔误，见回报。
+      // 第 9 节 17:10 下课至第 10 节 18:00 上课间隔为 50 分钟，是晚饭空档，
+      // 与 expectedGaps 第 9 项一致。
       const expectedGaps = [10, 10, 10, 10, 120, 10, 10, 10, 50, 5, 15, 10, 10];
       final gaps = <int>[];
       for (var i = 0; i + 1 < defaultTimeSlots.length; i++) {
@@ -602,10 +606,137 @@ void main() {
       await tester.pump(const Duration(seconds: 60));
     });
   });
+
+  group('widget：14 节分享图与周视图自适应', () {
+    late Database db;
+
+    setUp(() async {
+      db = await databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 1,
+          onCreate: (d, v) => DbHelper.instance.createSchema(d),
+        ),
+      );
+      DbHelper.instance.useDatabaseForTest(db);
+      PackageInfo.setMockInitialValues(
+        appName: '小马课表',
+        packageName: 'com.example.simple_timetable',
+        version: '2.22.1',
+        buildNumber: '66',
+        buildSignature: '',
+      );
+      // 锁周一时钟，避免周日跑测试时周日弹窗遮挡页面（与 wb240 同款）。
+      sundayDialogNow = () => DateTime(2026, 11, 16);
+    });
+
+    tearDown(() async {
+      sundayDialogNow = DateTime.now;
+      await db.close();
+    });
+
+    // 第 3 周排一门 13-14 节的晚课：周视图按学期所有课程的最晚结束节次
+    // 收起尾部空行（effectiveSectionCount），只有末节有课时 14 行才全渲染。
+    Future<void> seedWeek3Course(WidgetTester tester) async {
+      await tester.runAsync(
+        () => Dao.instance.insertCourse(
+          Course(
+            semesterId: 1,
+            name: '晚间课程',
+            colorValue: 0xFF8FA3B0,
+            dayOfWeek: 1,
+            startSection: 13,
+            endSection: 14,
+            weeks: const [3],
+          ),
+        ),
+      );
+    }
+
+    /// 周视图收尾：30 秒状态条周期表在 dispose 里取消，先卸树再排空假时钟，
+    /// 避免 teardown 报「A Timer is still pending」（wb240 finishWeekView 同款）。
+    Future<void> finishWeekView(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump(const Duration(seconds: 11));
+    }
+
+    testWidgets('分享图 14 节：第 14 节起止完整显示、无溢出', (tester) async {
+      tester.view.physicalSize = const Size(400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [displayWeekProvider.overrideWith(_FixedWeek.new)],
+          child: const MaterialApp(home: ShareImagePage()),
+        ),
+      );
+      await pumpUntil(tester, find.text('21:20'));
+      await drainAsync(tester, rounds: 6);
+
+      // 第 14 节与第 11 节（不规则间隔）起止都在树里：行数没少、没被裁切。
+      expect(find.text('21:20'), findsWidgets);
+      expect(find.text('22:00'), findsWidgets);
+      expect(find.text('18:45'), findsWidgets);
+      expect(find.text('19:25'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await drainAsync(tester, rounds: 2);
+    });
+
+    testWidgets('周视图 14 节：第 14 节起止完整显示、无溢出', (tester) async {
+      await seedWeek3Course(tester);
+      tester.view.physicalSize = const Size(1170, 2532);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            displayWeekProvider.overrideWith(_FixedWeek.new),
+            uiSettingsProvider.overrideWith(_FixedUiNotifier.new),
+          ],
+          child: const MaterialApp(home: WeekViewPage()),
+        ),
+      );
+      await pumpUntil(tester, find.text('21:20'));
+      await drainAsync(tester, rounds: 6);
+
+      // 时间轴三行全显（行高 46dp，起止阈值 25/34.2dp）：首节、11 节、末节都在。
+      expect(find.text('21:20'), findsOneWidget);
+      expect(find.text('22:00'), findsOneWidget);
+      expect(find.text('08:00'), findsOneWidget);
+      expect(find.text('18:45'), findsOneWidget);
+      expect(find.text('19:25'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await finishWeekView(tester);
+    });
+  });
 }
 
 /// 作息 provider 强制返回空列表（触发 UI 回退分支用）。
 class _EmptySlotsNotifier extends TimeSlotsNotifier {
   @override
   Future<List<TimeSlot>> build() async => [];
+}
+
+/// 固定浏览周次，避免依赖真实时钟算出来的「本周」（wb232 同款）。
+class _FixedWeek extends DisplayWeekNotifier {
+  @override
+  int build() => 3;
+}
+
+/// 界面设置固定：行高定死 46dp，不随视口均分（wb240 同款），
+/// 时间轴起止阈值 25/34.2dp 下起止时间全显。
+class _FixedUiNotifier extends UiSettingsNotifier {
+  @override
+  Future<UiSettings> build() async =>
+      const UiSettings(autoFitHeight: false, cellHeight: 46);
 }
