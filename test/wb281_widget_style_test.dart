@@ -49,12 +49,12 @@ void main() {
       expect(WidgetStylePreset.original.lightStroke, isNull);
       expect(WidgetStylePreset.original.darkStroke, isNull);
 
-      expect(WidgetStylePreset.glassLight.lightFill, const Color(0x66FFFFFF));
-      expect(WidgetStylePreset.glassLight.darkFill, const Color(0x80000000));
-      expect(WidgetStylePreset.glassMid.lightFill, const Color(0x99FFFFFF));
-      expect(WidgetStylePreset.glassMid.darkFill, const Color(0xB3000000));
-      expect(WidgetStylePreset.glassStrong.lightFill, const Color(0xCCFFFFFF));
-      expect(WidgetStylePreset.glassStrong.darkFill, const Color(0xD9000000));
+      expect(WidgetStylePreset.glassLight.lightFill, const Color(0x40FFFFFF));
+      expect(WidgetStylePreset.glassLight.darkFill, const Color(0x59000000));
+      expect(WidgetStylePreset.glassMid.lightFill, const Color(0x8CFFFFFF));
+      expect(WidgetStylePreset.glassMid.darkFill, const Color(0xA6000000));
+      expect(WidgetStylePreset.glassStrong.lightFill, const Color(0xD9FFFFFF));
+      expect(WidgetStylePreset.glassStrong.darkFill, const Color(0xE6000000));
 
       for (final preset in [
         WidgetStylePreset.glassLight,
@@ -127,22 +127,22 @@ void main() {
       store['widget_style_preset'] = 'glass_strong';
       await pumpPage(tester);
 
-      expect(previewColor(tester), const Color(0xCCFFFFFF));
+      expect(previewColor(tester), const Color(0xD9FFFFFF));
     });
 
-    testWidgets('点玻璃中预览变 60% 白且写入偏好，切深色变 70% 黑，再点原版变深色实心',
+    testWidgets('点玻璃中预览变 55% 白且写入偏好，切深色变 65% 黑，再点原版变深色实心',
         (tester) async {
       await pumpPage(tester);
 
       await tester.tap(find.text('玻璃中'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
-      expect(previewColor(tester), const Color(0x99FFFFFF));
+      expect(previewColor(tester), const Color(0x8CFFFFFF));
       expect(store['widget_style_preset'], 'glass_mid');
 
       await tester.tap(find.text('深色'));
       await tester.pump();
-      expect(previewColor(tester), const Color(0xB3000000));
+      expect(previewColor(tester), const Color(0xA6000000));
 
       await tester.tap(find.text('原版'));
       await tester.pump();

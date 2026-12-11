@@ -6,7 +6,8 @@ import org.junit.Test
 /**
  * 桌面小部件样式预设映射的纯 JVM 单测（WB_SPEC_281）
  *
- * 只测 [CourseWidgetProvider.presetDrawableRes] 这块纯映射：
+ * 测 [CourseWidgetProvider.presetDrawableRes] 与
+ * [CourseWidgetProvider.presetContentDescription] 两块纯映射：
  * 四档存储值各自对应 drawable，无键 / 未知值一律回原版。
  * 存储值与 Dart 端 WidgetStylePreset.storageValue 对齐，改一处须同步另一处。
  */
@@ -37,6 +38,34 @@ class CourseWidgetProviderTest {
         assertEquals(
             R.drawable.course_widget_bg_glass_strong,
             CourseWidgetProvider.presetDrawableRes("glass_strong"),
+        )
+    }
+
+    @Test
+    fun `无障碍描述四档各不同且为自然语言`() {
+        assertEquals(
+            "小部件样式：原版",
+            CourseWidgetProvider.presetContentDescription("original"),
+        )
+        assertEquals(
+            "小部件样式：玻璃淡",
+            CourseWidgetProvider.presetContentDescription("glass_light"),
+        )
+        assertEquals(
+            "小部件样式：玻璃中",
+            CourseWidgetProvider.presetContentDescription("glass_mid"),
+        )
+        assertEquals(
+            "小部件样式：玻璃浓",
+            CourseWidgetProvider.presetContentDescription("glass_strong"),
+        )
+        assertEquals(
+            "小部件样式：原版",
+            CourseWidgetProvider.presetContentDescription(null),
+        )
+        assertEquals(
+            "小部件样式：原版",
+            CourseWidgetProvider.presetContentDescription(""),
         )
     }
 

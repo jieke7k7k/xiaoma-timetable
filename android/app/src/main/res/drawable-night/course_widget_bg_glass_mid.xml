@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 小组件玻璃中背景（深色模式，WB_SPEC_281）：黑色 70% 填充 + 白色 25% 描边 1dp，圆角 16dp -->
+<!-- 小组件玻璃中背景（深色模式，WB_SPEC_281/282）：黑色 65% 填充 + 白色 25% 描边 1dp，圆角 16dp -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#B3000000" />
+    <solid android:color="#A6000000" />
     <stroke android:width="1dp" android:color="#40FFFFFF" />
     <corners android:radius="16dp" />
 </shape>

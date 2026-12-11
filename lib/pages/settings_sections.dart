@@ -1169,9 +1169,12 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
       _preset = preset;
       _isUpdating = true;
     });
-    await WidgetService.instance.setStylePreset(preset);
-    if (!mounted) return;
-    setState(() => _isUpdating = false);
+    try {
+      await WidgetService.instance.setStylePreset(preset);
+    } finally {
+      // WB_SPEC_282：锁兜底释放，写入异常或挂起也不把选项锁死。
+      if (mounted) setState(() => _isUpdating = false);
+    }
   }
 
   void _reloadStatus() {

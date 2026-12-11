@@ -63,11 +63,15 @@ class CourseWidgetProvider : HomeWidgetProvider() {
                 // setInt 反射调用 View.setBackgroundResource；资源 ID 解析仍走
                 // 限定符，深色自动取 drawable-night；shape 无 padding 标签，
                 // 根布局 XML 的 padding 14dp 被系统保留。
+                val stylePreset = data.getString(KEY_STYLE_PRESET, null)
                 views.setInt(
                     R.id.widget_root,
                     "setBackgroundResource",
-                    presetDrawableRes(data.getString(KEY_STYLE_PRESET, null)),
+                    presetDrawableRes(stylePreset),
                 )
+                // WB_SPEC_282：每档写不同的 contentDescription，让 RemoteViews
+                // 必然随档位变化，防 HyperOS 缓存吞掉纯背景变化。
+                views.setContentDescription(R.id.widget_root, presetContentDescription(stylePreset))
                 views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, id))
                 manager.updateAppWidget(id, views)
             }.onFailure {
@@ -492,6 +496,18 @@ class CourseWidgetProvider : HomeWidgetProvider() {
             "glass_mid" -> R.drawable.course_widget_bg_glass_mid
             "glass_strong" -> R.drawable.course_widget_bg_glass_strong
             else -> R.drawable.course_widget_background
+        }
+
+        /**
+         * 样式预设 → 无障碍描述（WB_SPEC_282）：每档不同，让 RemoteViews
+         * 必然随档位变化（防 HyperOS 缓存吞掉纯背景变化）；用自然语言档位名，
+         * TalkBack 朗读不暴露内部存储值，无键 / 未知值回「原版」。
+         */
+        internal fun presetContentDescription(preset: String?): String = when (preset) {
+            "glass_light" -> "小部件样式：玻璃淡"
+            "glass_mid" -> "小部件样式：玻璃中"
+            "glass_strong" -> "小部件样式：玻璃浓"
+            else -> "小部件样式：原版"
         }
 
         /** 色条位图缓存上限（C19）：16 色方案为主，32 条足以覆盖切方案且防内存膨胀 */

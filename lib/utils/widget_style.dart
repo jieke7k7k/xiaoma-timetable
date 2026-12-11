@@ -18,33 +18,33 @@ enum WidgetStylePreset {
     darkStroke: null,
   ),
 
-  /// 玻璃淡：浅白 40% / 深黑 50%（2.23.0 的样子）。
+  /// 玻璃淡：浅白 25% / 深黑 35%（282 拉大间距前为 40%/50%）。
   glassLight(
     storageValue: 'glass_light',
     label: '玻璃淡',
-    lightFill: Color(0x66FFFFFF),
+    lightFill: Color(0x40FFFFFF),
     lightStroke: Color(0x99FFFFFF),
-    darkFill: Color(0x80000000),
+    darkFill: Color(0x59000000),
     darkStroke: Color(0x40FFFFFF),
   ),
 
-  /// 玻璃中：浅白 60% / 深黑 70%。
+  /// 玻璃中：浅白 55% / 深黑 65%。
   glassMid(
     storageValue: 'glass_mid',
     label: '玻璃中',
-    lightFill: Color(0x99FFFFFF),
+    lightFill: Color(0x8CFFFFFF),
     lightStroke: Color(0x99FFFFFF),
-    darkFill: Color(0xB3000000),
+    darkFill: Color(0xA6000000),
     darkStroke: Color(0x40FFFFFF),
   ),
 
-  /// 玻璃浓：浅白 80% / 深黑 85%。
+  /// 玻璃浓：浅白 85% / 深黑 90%。
   glassStrong(
     storageValue: 'glass_strong',
     label: '玻璃浓',
-    lightFill: Color(0xCCFFFFFF),
+    lightFill: Color(0xD9FFFFFF),
     lightStroke: Color(0x99FFFFFF),
-    darkFill: Color(0xD9000000),
+    darkFill: Color(0xE6000000),
     darkStroke: Color(0x40FFFFFF),
   );
 
