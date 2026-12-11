@@ -53,6 +53,8 @@
 
 ## §6 请 g 回答的问题
 
+以下问题已在 2026-12-11 设计评审中全部解答，结论见 §3（已按 g 的定值改）与 §7；本节保留原文备查，不再作为未决问题。
+
 1. §3 的默认不透明度（浅 30% / 深 35%）与描边（浅白 50% / 深白 20%）在花壁纸上是否够读？要不要提到 45% 或加文字阴影？
 2. 深色文字颜色（#EAE6E0 等）在 35% 黑底 + 花壁纸下是否够对比？要不要改？
 3. 圆角 16dp 在 Android 12+ 启动器圆角下是否合适？要不要跟到 24dp？
@@ -68,7 +70,7 @@
 ## §8 实现记录
 
 - 全文检索（g 第 7 条，2026-12-11）：`widget_background` 只在两布局 XML 里引用；`#F8F8F8` 只在浅色 drawable、`#2B2B2B` 只在深色 drawable；provider 里 `setInt` 只有一处注释（1.2.7 色条改位图填充的历史说明），无 `setColorStateList`；无代码级背景覆盖。WidgetSettingsPage 只有文字 +「立即刷新桌面小部件」按钮 + 状态记录，无预览缩略图。负一屏与选择器缓存待真机删旧重加验证（§4）。
-- 改动文件（9 个）：两处背景 drawable（浅 `#66FFFFFF` 填充 + `#99FFFFFF` 1dp 描边，深 `#80000000` 填充 + `#40FFFFFF` 1dp 描边，圆角均 16dp）、`values/colors.xml` 与 `values-night/colors.xml`（深色 `widget_sub_color` #8F8B85 → #A8A29E；新增 `widget_text_shadow` 浅 #40000000 / 夜 #00000000）、`values/styles.xml`（新增 `WidgetGlassText` 样式，阴影 #40000000 / radius 1.5 / dx 0 / dy 1；文件为 CRLF，改动保持 CRLF）、两布局（全部 TextView 引用该样式：主布局 21 个、预览布局 14 个）、`widget_preview.png`（PIL 等价渲染，见下）、`pubspec.yaml`（2.23.0+67）。
+- 改动文件：实现与版本号改动共 9 个文件（不含规格书本身；连同规格书共 10 个文件）：两处背景 drawable（浅 `#66FFFFFF` 填充 + `#99FFFFFF` 1dp 描边，深 `#80000000` 填充 + `#40FFFFFF` 1dp 描边，圆角均 16dp）、`values/colors.xml` 与 `values-night/colors.xml`（深色 `widget_sub_color` #8F8B85 → #A8A29E；新增 `widget_text_shadow` 浅 #40000000 / 夜 #00000000）、`values/styles.xml`（新增 `WidgetGlassText` 样式，阴影 #40000000 / radius 1.5 / dx 0 / dy 1；文件为 CRLF，改动保持 CRLF）、两布局（全部 TextView 引用该样式：主布局 21 个、预览布局 14 个）、`widget_preview.png`（PIL 等价渲染，见下）、`pubspec.yaml`（2.23.0+67）。
 - 阴影实现：样式 + 颜色资源夜值透明，同一份布局按系统深浅色自动取，布局不拆两份；深色不加阴影。
 - 预览图重出：本机 VM 无 Android Studio，g 建议的 Layout Inspector 截图法不可用；改用 PIL 按预览布局内容等价渲染（脚本 `/tmp/render_widget_preview.py`，Noto Sans CJK 字体，内容与旧图一致：默认学期 / 药理学实验 / 计算机辅助药物设计 / 大学体育），背景换玻璃（40% 白底透出渐变壁纸 + 60% 白描边），生成后已目视核对；HyperOS 选择器里再肉眼核对一次（§4）。
 - 纠正记录：g 写错的深色行文字 #C8C3BC 不采纳，以源码 #B8B4AE 为准；g 未核对的 WidgetMetrics 已亲自核实（CourseWidgetProvider.kt:151 确有 private object WidgetMetrics），规格无误。
