@@ -15,4 +15,11 @@
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">?android:colorBackground</item>
     </style>
+    <!-- 桌面小组件玻璃质感文字阴影（WB_SPEC_280，g 定）：浅色全部文字加轻微深色阴影，深色不加（阴影色夜值为透明）；两个布局的全部 TextView 均引用本样式 -->
+    <style name="WidgetGlassText">
+        <item name="android:shadowColor">@color/widget_text_shadow</item>
+        <item name="android:shadowDx">0</item>
+        <item name="android:shadowDy">1</item>
+        <item name="android:shadowRadius">1.5</item>
+    </style>
 </resources>

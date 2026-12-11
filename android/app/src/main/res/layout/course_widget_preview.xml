@@ -14,6 +14,7 @@
         android:orientation="horizontal">
 
         <TextView
+            style="@style/WidgetGlassText"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginEnd="8dp"
@@ -27,6 +28,7 @@
             android:textStyle="bold" />
 
         <TextView
+            style="@style/WidgetGlassText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:ellipsize="end"
@@ -59,6 +61,7 @@
             android:orientation="vertical">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
@@ -70,6 +73,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
@@ -87,6 +91,7 @@
             android:gravity="end">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
@@ -95,6 +100,7 @@
                 android:textSize="13sp" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
@@ -126,6 +132,7 @@
             android:orientation="vertical">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
@@ -137,6 +144,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
@@ -154,6 +162,7 @@
             android:gravity="end">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
@@ -162,6 +171,7 @@
                 android:textSize="13sp" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
@@ -193,6 +203,7 @@
             android:orientation="vertical">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
@@ -204,6 +215,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
@@ -221,6 +233,7 @@
             android:gravity="end">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
@@ -229,6 +242,7 @@
                 android:textSize="13sp" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"

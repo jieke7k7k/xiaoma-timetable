@@ -21,6 +21,7 @@
         android:gravity="center_vertical">
 
         <TextView
+            style="@style/WidgetGlassText"
             android:id="@+id/widget_header_left"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -35,6 +36,7 @@
             android:text="小马课表" />
 
         <TextView
+            style="@style/WidgetGlassText"
             android:id="@+id/widget_header_right"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -46,6 +48,7 @@
     </LinearLayout>
 
     <TextView
+        style="@style/WidgetGlassText"
         android:id="@+id/widget_empty"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -81,6 +84,7 @@
             android:orientation="vertical">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_name_1"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -92,6 +96,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_sub_1"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -109,6 +114,7 @@
             android:gravity="end">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_start_1"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -117,6 +123,7 @@
                 android:textSize="13sp" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_end_1"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -151,6 +158,7 @@
             android:orientation="vertical">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_name_2"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -162,6 +170,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_sub_2"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -179,6 +188,7 @@
             android:gravity="end">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_start_2"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -187,6 +197,7 @@
                 android:textSize="13sp" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_end_2"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -221,6 +232,7 @@
             android:orientation="vertical">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_name_3"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -232,6 +244,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_sub_3"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -249,6 +262,7 @@
             android:gravity="end">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_start_3"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -257,6 +271,7 @@
                 android:textSize="13sp" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_end_3"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -291,6 +306,7 @@
             android:orientation="vertical">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_name_4"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -302,6 +318,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_sub_4"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -319,6 +336,7 @@
             android:gravity="end">
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_start_4"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -327,6 +345,7 @@
                 android:textSize="13sp" />
 
             <TextView
+                style="@style/WidgetGlassText"
                 android:id="@+id/widget_end_4"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -346,6 +365,7 @@
         android:visibility="gone">
 
         <TextView
+            style="@style/WidgetGlassText"
             android:id="@+id/widget_footer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -358,6 +378,7 @@
             android:visibility="gone" />
 
         <TextView
+            style="@style/WidgetGlassText"
             android:id="@+id/widget_notes"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

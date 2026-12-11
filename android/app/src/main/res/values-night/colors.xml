@@ -3,5 +3,7 @@
 <resources>
     <color name="widget_title_color">#EAE6E0</color>
     <color name="widget_line_color">#B8B4AE</color>
-    <color name="widget_sub_color">#8F8B85</color>
+    <color name="widget_sub_color">#A8A29E</color>
+    <!-- 小组件文字阴影色（WB_SPEC_280）：深色不加阴影，夜值为透明 -->
+    <color name="widget_text_shadow">#00000000</color>
 </resources>
