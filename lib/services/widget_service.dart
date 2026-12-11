@@ -10,6 +10,7 @@ import '../models/note.dart';
 import '../models/time_slot.dart';
 import '../models/ui_settings.dart';
 import '../utils/widget_data.dart';
+import '../utils/widget_style.dart';
 
 /// 桌面小部件服务（Android only）
 ///
@@ -115,6 +116,36 @@ class WidgetService {
       );
     } catch (e) {
       debugPrint('刷新桌面小部件失败：$e');
+    }
+  }
+
+  /// 当前样式预设（WB_SPEC_281）：读 home_widget 偏好 widget_style_preset，
+  /// 无键 / 未知值 / 读失败一律回原版（默认），绝不让设置页白屏。
+  Future<WidgetStylePreset> stylePreset() async {
+    try {
+      final raw = await HomeWidget.getWidgetData<String>('widget_style_preset');
+      return WidgetStylePreset.fromStorageValue(raw);
+    } catch (e) {
+      debugPrint('读取小部件样式预设失败（按原版）：$e');
+      return WidgetStylePreset.original;
+    }
+  }
+
+  /// 切换样式预设（WB_SPEC_281）：写偏好后立即 updateWidget，
+  /// 桌面小部件当场换背景，不用删了重加。失败只记日志不抛，
+  /// 与 refreshWidgets 同款——下次任何刷新路径都会带上已写入的预设。
+  Future<void> setStylePreset(WidgetStylePreset preset) async {
+    try {
+      await HomeWidget.saveWidgetData<String>(
+        'widget_style_preset',
+        preset.storageValue,
+      );
+      await HomeWidget.updateWidget(
+        name: _androidWidgetName,
+        qualifiedAndroidName: _qualifiedAndroidName,
+      );
+    } catch (e) {
+      debugPrint('切换小部件样式预设失败：$e');
     }
   }
 

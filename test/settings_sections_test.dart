@@ -321,7 +321,8 @@ void main() {
       expect(find.text('今日课程小组件'), findsOneWidget);
       expect(find.text('立即刷新桌面小部件'), findsOneWidget);
       expect(find.text('部件状态'), findsOneWidget);
-      expect(find.byType(Divider), findsNWidgets(2));
+      // WB_SPEC_281 在说明行与立即刷新之间加了样式区，Divider 由 2 条变 3 条
+      expect(find.byType(Divider), findsNWidgets(3));
 
       final yGuide = tester.getTopLeft(find.text('今日课程小组件')).dy;
       final yRefresh = tester.getTopLeft(find.text('立即刷新桌面小部件')).dy;

@@ -32,6 +32,7 @@ import '../utils/morandi_palette.dart';
 import '../utils/override_effect.dart';
 import '../utils/slot_layout.dart';
 import '../utils/term_start_date_helper.dart';
+import '../utils/widget_style.dart';
 import '../widgets/app_dialog.dart';
 import '../widgets/course_card.dart';
 import '../widgets/empty_state.dart';
@@ -1141,10 +1142,36 @@ class WidgetSettingsPage extends StatefulWidget {
 class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
   late Future<({int ts, int ids, String? error})> _statusFuture;
 
+  /// 当前样式预设（WB_SPEC_281）；null = 还在读，样式区先占位防选中态闪跳。
+  WidgetStylePreset? _preset;
+
+  /// 点选写入中锁（WB_SPEC_281）：防快速连点导致桌面停在中间档。
+  bool _isUpdating = false;
+
+  /// 预览深浅；null = 跟随 App 当前主题，点过切换后固定。
+  bool? _previewDark;
+
   @override
   void initState() {
     super.initState();
     _statusFuture = WidgetService.instance.debugStatus();
+    WidgetService.instance.stylePreset().then((preset) {
+      if (!mounted) return;
+      setState(() => _preset = preset);
+    });
+  }
+
+  /// 点选预设：先乐观更新选中态与预览，再写偏好推桌面；写入期间锁住选项。
+  Future<void> _selectPreset(WidgetStylePreset preset) async {
+    if (_isUpdating || preset == _preset) return;
+    AppHaptics.select();
+    setState(() {
+      _preset = preset;
+      _isUpdating = true;
+    });
+    await WidgetService.instance.setStylePreset(preset);
+    if (!mounted) return;
+    setState(() => _isUpdating = false);
   }
 
   void _reloadStatus() {
@@ -1169,6 +1196,21 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
               style: const TextStyle(fontWeight: FontWeight.w500),
             ),
             subtitle: Text('长按桌面空白处 →「小组件」→ 选择「小马课表」，即可添加今日课程小组件'),
+          ),
+          // WB_SPEC_281：小部件样式预设 + 预览，插在说明行之后、立即刷新之前。
+          _WidgetStyleSection(
+            preset: _preset,
+            isUpdating: _isUpdating,
+            previewDark: _previewDark ?? scheme.brightness == Brightness.dark,
+            onPresetChanged: _selectPreset,
+            onPreviewDarkChanged: (v) => setState(() => _previewDark = v),
+          ),
+          Divider(
+            height: 1,
+            thickness: 0.5,
+            color: scheme.outlineVariant.withValues(alpha: 0.2),
+            indent: 72,
+            endIndent: 16,
           ),
           // WB_SPEC_219：从外观页移入「立即刷新桌面小部件」「部件状态」，
           // 追加在「今日课程小组件」说明行之后，中间用 0.5 Divider 隔开；
@@ -1241,6 +1283,327 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
       ),
     );
   }
+}
+
+/// 样式预览面板的 Key：测试据此断言预设/深浅切换时面板底色（WB_SPEC_281）。
+const Key kWidgetStylePreviewKey = ValueKey('widget_style_preview');
+
+/// 设置页 SegmentedButton 共用样式（与深浅模式行同款，WB_SPEC_256 口径：
+/// 不用 compact + shrinkWrap，默认 40dp 视觉高 + padded 48dp 命中区）。
+const ButtonStyle _segmentedButtonStyle = ButtonStyle(
+  enableFeedback: false,
+  padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 6)),
+  textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12)),
+);
+
+/// 小部件样式区（WB_SPEC_281）：四档预设点选 + 模拟桌面预览 + 预览深浅切换。
+/// 点选即时生效（预览与桌面同步变），不弹 SnackBar。
+class _WidgetStyleSection extends StatelessWidget {
+  const _WidgetStyleSection({
+    required this.preset,
+    required this.isUpdating,
+    required this.previewDark,
+    required this.onPresetChanged,
+    required this.onPreviewDarkChanged,
+  });
+
+  /// 当前预设；null = 还在读，整区等高占位防选中态闪跳。
+  final WidgetStylePreset? preset;
+
+  /// 写入中锁：true 时四档选项禁用，防快速连点竞态。
+  final bool isUpdating;
+
+  /// 预览按深色还是浅色渲染。
+  final bool previewDark;
+
+  final ValueChanged<WidgetStylePreset> onPresetChanged;
+  final ValueChanged<bool> onPreviewDarkChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final preset = this.preset;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const ListTile(
+          leading: SettingsIconBox(
+            icon: Icons.wallpaper_outlined,
+            category: SettingsIconCategory.appearance,
+          ),
+          title: Text(
+            '小部件样式',
+            style: TextStyle(fontWeight: FontWeight.w500),
+          ),
+          subtitle: Text('原版为默认，玻璃三档透明度递增；点选即时生效'),
+        ),
+        if (preset == null)
+          const SizedBox(
+            height: 280,
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _WidgetStylePreview(preset: preset, dark: previewDark),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('预览深浅', style: TextStyle(fontSize: 14)),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment<bool>(value: false, label: Text('浅色')),
+                    ButtonSegment<bool>(value: true, label: Text('深色')),
+                  ],
+                  selected: {previewDark},
+                  showSelectedIcon: false,
+                  style: _segmentedButtonStyle,
+                  onSelectionChanged: (s) {
+                    AppHaptics.select();
+                    onPreviewDarkChanged(s.first);
+                  },
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Align(
+              alignment: Alignment.center,
+              child: SegmentedButton<WidgetStylePreset>(
+                segments: [
+                  for (final p in WidgetStylePreset.values)
+                    ButtonSegment<WidgetStylePreset>(
+                      value: p,
+                      label: Text(p.label),
+                    ),
+                ],
+                selected: {preset},
+                showSelectedIcon: false,
+                style: _segmentedButtonStyle,
+                onSelectionChanged: isUpdating
+                    ? null
+                    : (s) => onPresetChanged(s.first),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// 样式预览：示例壁纸底 + 面板 mock（WB_SPEC_281）。
+/// 面板填充/描边/文字色与原生 drawable、colors 同源（WidgetStylePreset /
+/// WidgetTextColors），保证预览与真机一致；不渲染真实 RemoteViews。
+class _WidgetStylePreview extends StatelessWidget {
+  const _WidgetStylePreview({required this.preset, required this.dark});
+
+  final WidgetStylePreset preset;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final stroke = preset.stroke(dark: dark);
+    // 浅色文字带淡阴影（与 WidgetGlassText 对齐），深色阴影色透明不画。
+    final shadow = dark
+        ? null
+        : const [
+            Shadow(
+              color: WidgetTextColors.lightShadow,
+              offset: Offset(0, 1),
+              blurRadius: 1.5,
+            ),
+          ];
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: CustomPaint(
+        painter: const _SampleWallpaperPainter(),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Container(
+            key: kWidgetStylePreviewKey,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: preset.fill(dark: dark),
+              borderRadius: BorderRadius.circular(16),
+              border: stroke == null
+                  ? null
+                  : Border.all(color: stroke, width: 1),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '大三下',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: WidgetTextColors.title(dark: dark),
+                        shadows: shadow,
+                      ),
+                    ),
+                    Text(
+                      '12.12 第14周 周六',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: WidgetTextColors.line(dark: dark),
+                        shadows: shadow,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                _previewRow(
+                  shadow: shadow,
+                  bar: const Color(0xFFE3B341),
+                  name: '药理学实验',
+                  sub: '12-人体解剖生理学实验室',
+                  start: '14:00',
+                  end: '17:10',
+                ),
+                const SizedBox(height: 12),
+                _previewRow(
+                  shadow: shadow,
+                  bar: const Color(0xFF8FB996),
+                  name: '计算机辅助药物设计',
+                  sub: '16-222',
+                  start: '18:00',
+                  end: '19:25',
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _previewRow({
+    required List<Shadow>? shadow,
+    required Color bar,
+    required String name,
+    required String sub,
+    required String start,
+    required String end,
+  }) {
+    return Row(
+      children: [
+        Container(
+          width: 4,
+          height: 36,
+          decoration: BoxDecoration(
+            color: bar,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  color: WidgetTextColors.title(dark: dark),
+                  shadows: shadow,
+                ),
+              ),
+              Text(
+                sub,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: WidgetTextColors.sub(dark: dark),
+                  shadows: shadow,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              start,
+              style: TextStyle(
+                fontSize: 13,
+                color: WidgetTextColors.line(dark: dark),
+                shadows: shadow,
+              ),
+            ),
+            Text(
+              end,
+              style: TextStyle(
+                fontSize: 13,
+                color: WidgetTextColors.line(dark: dark),
+                shadows: shadow,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// 示例壁纸（WB_SPEC_281）：深青底 + 高对比度色块，模拟花壁纸的细节穿透，
+/// 让用户预判玻璃档在真实壁纸下的可读性；不用柔和渐变。
+class _SampleWallpaperPainter extends CustomPainter {
+  const _SampleWallpaperPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = const Color(0xFF14555E);
+    canvas.drawRect(Offset.zero & size, paint);
+    paint.color = const Color(0xFFE8873A);
+    canvas.drawCircle(
+      Offset(size.width * 0.18, size.height * 0.85),
+      size.width * 0.22,
+      paint,
+    );
+    paint.color = const Color(0xFFD96C8A);
+    canvas.drawCircle(
+      Offset(size.width * 0.82, size.height * 0.18),
+      size.width * 0.16,
+      paint,
+    );
+    paint.color = const Color(0xFF3E7CB1);
+    canvas.drawRect(
+      Rect.fromLTWH(
+        size.width * 0.55,
+        size.height * 0.55,
+        size.width * 0.5,
+        size.height * 0.3,
+      ),
+      paint,
+    );
+    paint.color = const Color(0xFF5E9C59);
+    canvas.drawCircle(
+      Offset(size.width * 0.45, size.height * 0.1),
+      size.width * 0.12,
+      paint,
+    );
+    paint.color = const Color(0xFFF2E3C9);
+    canvas.drawRect(
+      Rect.fromLTWH(0, size.height * 0.42, size.width * 0.3, size.height * 0.14),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// 外观分组（2.0.3 起由原「外观」二级页平铺进设置首页，2.0.5 起随 QQ 式整顿

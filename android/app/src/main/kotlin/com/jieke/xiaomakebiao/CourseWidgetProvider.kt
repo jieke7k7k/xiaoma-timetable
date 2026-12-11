@@ -39,6 +39,9 @@ import kotlin.math.ceil
  * [onAppWidgetOptionsChanged] 在拉大/缩小后走同一条渲染链。
  * 取不到 options（老系统/异常）时回退「全显」，全程 runCatching，绝不因算尺寸变黑框。
  *
+ * 2.24.0（WB_SPEC_281 样式预设）：背景按 widget_style_preset 四档切换
+ * （原版默认 / 玻璃淡 / 玻璃中 / 玻璃浓），设置页点选即时生效。
+ *
  * 任一环节解析失败都回退默认文案，绝不崩溃；单实例渲染异常不拖垮其他实例。
  */
 class CourseWidgetProvider : HomeWidgetProvider() {
@@ -56,6 +59,15 @@ class CourseWidgetProvider : HomeWidgetProvider() {
             runCatching {
                 val views = RemoteViews(context.packageName, R.layout.course_widget)
                 render(views, payload, maxHeightDp(manager, id), fontScale)
+                // WB_SPEC_281：按样式预设换背景 drawable（原版/玻璃三档）。
+                // setInt 反射调用 View.setBackgroundResource；资源 ID 解析仍走
+                // 限定符，深色自动取 drawable-night；shape 无 padding 标签，
+                // 根布局 XML 的 padding 14dp 被系统保留。
+                views.setInt(
+                    R.id.widget_root,
+                    "setBackgroundResource",
+                    presetDrawableRes(data.getString(KEY_STYLE_PRESET, null)),
+                )
                 views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, id))
                 manager.updateAppWidget(id, views)
             }.onFailure {
@@ -467,6 +479,20 @@ class CourseWidgetProvider : HomeWidgetProvider() {
         private const val KEY_DBG_TS = "dbg_widget_ts"
         private const val KEY_DBG_IDS = "dbg_widget_ids"
         private const val KEY_DBG_ERROR = "dbg_widget_error"
+        /** 样式预设键（WB_SPEC_281）：Dart 端 WidgetService.setStylePreset 写入 */
+        private const val KEY_STYLE_PRESET = "widget_style_preset"
+
+        /**
+         * 样式预设 → 背景 drawable（WB_SPEC_281）：原版为默认，
+         * 无键 / 未知值一律回原版，绝不因脏数据变黑框。
+         * 存储值与 Dart 端 WidgetStylePreset.storageValue 对齐。
+         */
+        internal fun presetDrawableRes(preset: String?): Int = when (preset) {
+            "glass_light" -> R.drawable.course_widget_bg_glass_light
+            "glass_mid" -> R.drawable.course_widget_bg_glass_mid
+            "glass_strong" -> R.drawable.course_widget_bg_glass_strong
+            else -> R.drawable.course_widget_background
+        }
 
         /** 色条位图缓存上限（C19）：16 色方案为主，32 条足以覆盖切方案且防内存膨胀 */
         private const val MAX_BAR_BITMAP_CACHE = 32
