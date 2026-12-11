@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 
 /// 桌面小部件样式预设（WB_SPEC_281）：原版 / 玻璃淡 / 玻璃中 / 玻璃浓。
 ///
-/// 背景 drawable 在原生侧（res/drawable 与 drawable-night 的
-/// course_widget_background / course_widget_bg_glass_*），本枚举的填充与
-/// 描边色值必须与 drawable XML 逐字对齐——设置页预览靠它模拟真机效果，
-/// 改一处须同步另一处。存储值与原生 CourseWidgetProvider.presetDrawableRes
-/// 的 when 分支对齐，同样改一处须同步另一处。
+/// 背景 drawable 在原生侧：原版是 res/drawable 与 drawable-night 的
+/// course_widget_background.xml；玻璃三档是 drawable-xhdpi 与
+/// drawable-night-xhdpi 的 course_widget_bg_glass_*.9.png（WB_SPEC_283
+/// 烘焙磨砂噪点，生成脚本与参数见规格）。本枚举的填充与描边色值必须与
+/// 原生背景逐字对齐——设置页预览靠它模拟真机效果，改一处须同步另一处。
+/// 存储值与原生 CourseWidgetProvider.presetDrawableRes 的 when 分支对齐，
+/// 同样改一处须同步另一处。
 enum WidgetStylePreset {
   /// 原版实心（默认）：浅 #F8F8F8 / 深 #2B2B2B，无描边。
   original(
@@ -16,6 +18,7 @@ enum WidgetStylePreset {
     lightStroke: null,
     darkFill: Color(0xFF2B2B2B),
     darkStroke: null,
+    noiseStrength: 0,
   ),
 
   /// 玻璃淡：浅白 25% / 深黑 35%（282 拉大间距前为 40%/50%）。
@@ -26,6 +29,7 @@ enum WidgetStylePreset {
     lightStroke: Color(0x99FFFFFF),
     darkFill: Color(0x59000000),
     darkStroke: Color(0x40FFFFFF),
+    noiseStrength: 1.0,
   ),
 
   /// 玻璃中：浅白 55% / 深黑 65%。
@@ -36,6 +40,7 @@ enum WidgetStylePreset {
     lightStroke: Color(0x99FFFFFF),
     darkFill: Color(0xA6000000),
     darkStroke: Color(0x40FFFFFF),
+    noiseStrength: 0.7,
   ),
 
   /// 玻璃浓：浅白 85% / 深黑 90%。
@@ -46,6 +51,7 @@ enum WidgetStylePreset {
     lightStroke: Color(0x99FFFFFF),
     darkFill: Color(0xE6000000),
     darkStroke: Color(0x40FFFFFF),
+    noiseStrength: 0.4,
   );
 
   const WidgetStylePreset({
@@ -55,6 +61,7 @@ enum WidgetStylePreset {
     required this.lightStroke,
     required this.darkFill,
     required this.darkStroke,
+    required this.noiseStrength,
   });
 
   /// home_widget 偏好里的存储值（键 widget_style_preset）。
@@ -74,6 +81,10 @@ enum WidgetStylePreset {
 
   /// 深色描边（与 drawable-night/ 同名 XML 的 stroke 对齐；原版为 null）。
   final Color? darkStroke;
+
+  /// 磨砂噪点强度（WB_SPEC_283）：淡/中/浓 = 1.0/0.7/0.4，原版 0。
+  /// 原生 nine-patch 已按此烘焙；预览噪点层用它做 Opacity 缩放。
+  final double noiseStrength;
 
   /// 按预览深浅取填充色。
   Color fill({required bool dark}) => dark ? darkFill : lightFill;

@@ -1436,6 +1436,22 @@ class _WidgetStylePreview extends StatelessWidget {
                   ? null
                   : Border.all(color: stroke, width: 1),
             ),
+            // 磨砂噪点（WB_SPEC_283）：与原生 nine-patch 同参数的噪点 tile
+            // 平铺，强度按档缩放；原版无噪点。
+            foregroundDecoration: preset.noiseStrength == 0
+                ? null
+                : BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    image: DecorationImage(
+                      image: AssetImage(
+                        dark
+                            ? 'assets/icon/noise_dark.png'
+                            : 'assets/icon/noise_light.png',
+                      ),
+                      repeat: ImageRepeat.repeat,
+                      opacity: preset.noiseStrength,
+                    ),
+                  ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
