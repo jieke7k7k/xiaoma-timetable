@@ -56,11 +56,17 @@ void main() {
       expect(WidgetStylePreset.glassStrong.lightFill, const Color(0xD9FFFFFF));
       expect(WidgetStylePreset.glassStrong.darkFill, const Color(0xE6000000));
 
-      // 磨砂噪点强度（WB_SPEC_283）：淡/中/浓递减，原版为 0。
-      expect(WidgetStylePreset.original.noiseStrength, 0);
-      expect(WidgetStylePreset.glassLight.noiseStrength, 1.0);
-      expect(WidgetStylePreset.glassMid.noiseStrength, 0.7);
-      expect(WidgetStylePreset.glassStrong.noiseStrength, 0.4);
+      // 磨砂强度（WB_SPEC_284）：关闭/轻/中/强，默认中，未知回中。
+      expect(WidgetFrostLevel.off.strength, 0);
+      expect(WidgetFrostLevel.light.strength, 0.5);
+      expect(WidgetFrostLevel.mid.strength, 1.0);
+      expect(WidgetFrostLevel.strong.strength, 1.6);
+      expect(WidgetFrostLevel.fromStorageValue(null), WidgetFrostLevel.mid);
+      expect(WidgetFrostLevel.fromStorageValue('off'), WidgetFrostLevel.off);
+      expect(
+        WidgetFrostLevel.fromStorageValue('junk'),
+        WidgetFrostLevel.mid,
+      );
 
       for (final preset in [
         WidgetStylePreset.glassLight,

@@ -72,6 +72,15 @@ class CourseWidgetProvider : HomeWidgetProvider() {
                 // WB_SPEC_282：每档写不同的 contentDescription，让 RemoteViews
                 // 必然随档位变化，防 HyperOS 缓存吞掉纯背景变化。
                 views.setContentDescription(R.id.widget_root, presetContentDescription(stylePreset))
+                // WB_SPEC_284：磨砂柔光覆盖层按 widget_frost_level 切换，
+                // 关闭或原版样式时隐藏；覆盖层在内容之下不拦截点击。
+                val frostRes = frostDrawableRes(stylePreset, data.getString(KEY_FROST_LEVEL, null))
+                if (frostRes != null) {
+                    views.setImageViewResource(R.id.widget_frost, frostRes)
+                    views.setViewVisibility(R.id.widget_frost, View.VISIBLE)
+                } else {
+                    views.setViewVisibility(R.id.widget_frost, View.GONE)
+                }
                 views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, id))
                 manager.updateAppWidget(id, views)
             }.onFailure {
@@ -486,6 +495,9 @@ class CourseWidgetProvider : HomeWidgetProvider() {
         /** 样式预设键（WB_SPEC_281）：Dart 端 WidgetService.setStylePreset 写入 */
         private const val KEY_STYLE_PRESET = "widget_style_preset"
 
+        /** 磨砂强度键（WB_SPEC_284）：Dart 端 WidgetService.setFrostLevel 写入 */
+        private const val KEY_FROST_LEVEL = "widget_frost_level"
+
         /**
          * 样式预设 → 背景 drawable（WB_SPEC_281）：原版为默认，
          * 无键 / 未知值一律回原版，绝不因脏数据变黑框。
@@ -508,6 +520,23 @@ class CourseWidgetProvider : HomeWidgetProvider() {
             "glass_mid" -> "小部件样式：玻璃中"
             "glass_strong" -> "小部件样式：玻璃浓"
             else -> "小部件样式：原版"
+        }
+
+        /**
+         * 磨砂强度 → 覆盖层 drawable（WB_SPEC_284）：仅玻璃三档生效，
+         * 原版 / 关闭 / 未知值回 null（隐藏覆盖层）；无键默认中档。
+         * 存储值与 Dart 端 WidgetFrostLevel.storageValue 对齐。
+         */
+        internal fun frostDrawableRes(preset: String?, frost: String?): Int? {
+            if (preset != "glass_light" && preset != "glass_mid" && preset != "glass_strong") {
+                return null
+            }
+            return when (frost) {
+                "off" -> null
+                "light" -> R.drawable.course_widget_frost_light
+                "strong" -> R.drawable.course_widget_frost_strong
+                else -> R.drawable.course_widget_frost_mid
+            }
         }
 
         /** 色条位图缓存上限（C19）：16 色方案为主，32 条足以覆盖切方案且防内存膨胀 */

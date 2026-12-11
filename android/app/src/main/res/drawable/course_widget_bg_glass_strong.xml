@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 小组件玻璃浓背景（浅色，WB_SPEC_281/282）：白色 85% 填充 + 白色 60% 描边 1dp，圆角 16dp；深色见 drawable-night -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#D9FFFFFF" />
+    <stroke android:width="1dp" android:color="#99FFFFFF" />
+    <corners android:radius="16dp" />
+</shape>

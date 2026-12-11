@@ -149,6 +149,35 @@ class WidgetService {
     }
   }
 
+  /// 当前磨砂强度（WB_SPEC_284）：读 home_widget 偏好 widget_frost_level，
+  /// 无键 / 未知值 / 读失败一律回中档（默认）。
+  Future<WidgetFrostLevel> frostLevel() async {
+    try {
+      final raw = await HomeWidget.getWidgetData<String>('widget_frost_level');
+      return WidgetFrostLevel.fromStorageValue(raw);
+    } catch (e) {
+      debugPrint('读取小部件磨砂强度失败（按中档）：$e');
+      return WidgetFrostLevel.mid;
+    }
+  }
+
+  /// 切换磨砂强度（WB_SPEC_284）：写偏好后立即 updateWidget，与
+  /// setStylePreset 同款，失败只记日志不抛。
+  Future<void> setFrostLevel(WidgetFrostLevel level) async {
+    try {
+      await HomeWidget.saveWidgetData<String>(
+        'widget_frost_level',
+        level.storageValue,
+      );
+      await HomeWidget.updateWidget(
+        name: _androidWidgetName,
+        qualifiedAndroidName: _qualifiedAndroidName,
+      );
+    } catch (e) {
+      debugPrint('切换小部件磨砂强度失败：$e');
+    }
+  }
+
   /// 取 [now] 起 [days] 天的备注，按 yyyy-MM-dd 分桶。
   /// 读库失败（表不存在等）吞掉返回空表——小部件没有备注也要能照常显示课程，
   /// 绝不让「备注读不到」把整份 payload 拖垮成黑框。

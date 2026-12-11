@@ -1145,6 +1145,9 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
   /// 当前样式预设（WB_SPEC_281）；null = 还在读，样式区先占位防选中态闪跳。
   WidgetStylePreset? _preset;
 
+  /// 当前磨砂强度（WB_SPEC_284）；null = 还在读。
+  WidgetFrostLevel? _frost;
+
   /// 点选写入中锁（WB_SPEC_281）：防快速连点导致桌面停在中间档。
   bool _isUpdating = false;
 
@@ -1158,6 +1161,10 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
     WidgetService.instance.stylePreset().then((preset) {
       if (!mounted) return;
       setState(() => _preset = preset);
+    });
+    WidgetService.instance.frostLevel().then((level) {
+      if (!mounted) return;
+      setState(() => _frost = level);
     });
   }
 
@@ -1173,6 +1180,21 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
       await WidgetService.instance.setStylePreset(preset);
     } finally {
       // WB_SPEC_282：锁兜底释放，写入异常或挂起也不把选项锁死。
+      if (mounted) setState(() => _isUpdating = false);
+    }
+  }
+
+  /// 点选磨砂强度：与预设同款乐观更新 + 写入锁（WB_SPEC_284）。
+  Future<void> _selectFrost(WidgetFrostLevel level) async {
+    if (_isUpdating || level == _frost) return;
+    AppHaptics.select();
+    setState(() {
+      _frost = level;
+      _isUpdating = true;
+    });
+    try {
+      await WidgetService.instance.setFrostLevel(level);
+    } finally {
       if (mounted) setState(() => _isUpdating = false);
     }
   }
@@ -1203,9 +1225,11 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
           // WB_SPEC_281：小部件样式预设 + 预览，插在说明行之后、立即刷新之前。
           _WidgetStyleSection(
             preset: _preset,
+            frost: _frost,
             isUpdating: _isUpdating,
             previewDark: _previewDark ?? scheme.brightness == Brightness.dark,
             onPresetChanged: _selectPreset,
+            onFrostChanged: _selectFrost,
             onPreviewDarkChanged: (v) => setState(() => _previewDark = v),
           ),
           Divider(
@@ -1304,14 +1328,19 @@ const ButtonStyle _segmentedButtonStyle = ButtonStyle(
 class _WidgetStyleSection extends StatelessWidget {
   const _WidgetStyleSection({
     required this.preset,
+    required this.frost,
     required this.isUpdating,
     required this.previewDark,
     required this.onPresetChanged,
+    required this.onFrostChanged,
     required this.onPreviewDarkChanged,
   });
 
   /// 当前预设；null = 还在读，整区等高占位防选中态闪跳。
   final WidgetStylePreset? preset;
+
+  /// 当前磨砂强度；null = 还在读。
+  final WidgetFrostLevel? frost;
 
   /// 写入中锁：true 时四档选项禁用，防快速连点竞态。
   final bool isUpdating;
@@ -1320,6 +1349,7 @@ class _WidgetStyleSection extends StatelessWidget {
   final bool previewDark;
 
   final ValueChanged<WidgetStylePreset> onPresetChanged;
+  final ValueChanged<WidgetFrostLevel> onFrostChanged;
   final ValueChanged<bool> onPreviewDarkChanged;
 
   @override
@@ -1339,7 +1369,7 @@ class _WidgetStyleSection extends StatelessWidget {
           ),
           subtitle: Text('原版为默认，玻璃三档透明度递增；点选即时生效'),
         ),
-        if (preset == null)
+        if (preset == null || frost == null)
           const SizedBox(
             height: 280,
             child: Center(child: CircularProgressIndicator()),
@@ -1347,7 +1377,11 @@ class _WidgetStyleSection extends StatelessWidget {
         else ...[
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _WidgetStylePreview(preset: preset, dark: previewDark),
+            child: _WidgetStylePreview(
+              preset: preset,
+              frost: frost!,
+              dark: previewDark,
+            ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -1392,6 +1426,30 @@ class _WidgetStyleSection extends StatelessWidget {
               ),
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('磨砂', style: TextStyle(fontSize: 14)),
+                SegmentedButton<WidgetFrostLevel>(
+                  segments: [
+                    for (final f in WidgetFrostLevel.values)
+                      ButtonSegment<WidgetFrostLevel>(
+                        value: f,
+                        label: Text(f.label),
+                      ),
+                  ],
+                  selected: {frost!},
+                  showSelectedIcon: false,
+                  style: _segmentedButtonStyle,
+                  onSelectionChanged: isUpdating
+                      ? null
+                      : (s) => onFrostChanged(s.first),
+                ),
+              ],
+            ),
+          ),
         ],
       ],
     );
@@ -1402,10 +1460,62 @@ class _WidgetStyleSection extends StatelessWidget {
 /// 面板填充/描边/文字色与原生 drawable、colors 同源（WidgetStylePreset /
 /// WidgetTextColors），保证预览与真机一致；不渲染真实 RemoteViews。
 class _WidgetStylePreview extends StatelessWidget {
-  const _WidgetStylePreview({required this.preset, required this.dark});
+  const _WidgetStylePreview({
+    required this.preset,
+    required this.frost,
+    required this.dark,
+  });
 
   final WidgetStylePreset preset;
+  final WidgetFrostLevel frost;
   final bool dark;
+
+  /// 磨砂柔光覆盖（WB_SPEC_284）：渐变光泽 + 微粒整图，与原生覆盖层
+  /// nine-patch 同参数（光泽 alpha/截止/底部压暗/强档底色洗）；原版或
+  /// 磨砂关闭时无覆盖。微粒强度强档预览以 opacity 1 近似（原生烘焙
+  /// 上限更高），其余档位按倍率缩放。
+  BoxDecoration? _frostDecoration() {
+    if (preset == WidgetStylePreset.original ||
+        frost == WidgetFrostLevel.off) {
+      return null;
+    }
+    final s = frost.strength;
+    final sheenAlpha = (dark ? 0.14 : 0.22) * s;
+    final cutoff = dark ? 0.32 : 0.38;
+    final wash = frost == WidgetFrostLevel.strong
+        ? (dark
+              ? Colors.black.withValues(alpha: 0.15)
+              : Colors.white.withValues(alpha: 0.12))
+        : Colors.transparent;
+    final top = Color.alphaBlend(
+      Colors.white.withValues(alpha: sheenAlpha.clamp(0.0, 1.0)),
+      wash,
+    );
+    final bottom = dark
+        ? Color.alphaBlend(
+            Colors.black.withValues(alpha: (0.10 * s).clamp(0.0, 1.0)),
+            wash,
+          )
+        : wash;
+    return BoxDecoration(
+      borderRadius: BorderRadius.circular(16),
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [top, wash, wash, bottom],
+        stops: [0, cutoff, 0.70, 1],
+      ),
+      image: DecorationImage(
+        image: AssetImage(
+          dark
+              ? 'assets/icon/frost_grain_dark.png'
+              : 'assets/icon/frost_grain_light.png',
+        ),
+        fit: BoxFit.cover,
+        opacity: s.clamp(0.0, 1.0),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1436,22 +1546,7 @@ class _WidgetStylePreview extends StatelessWidget {
                   ? null
                   : Border.all(color: stroke, width: 1),
             ),
-            // 磨砂噪点（WB_SPEC_283）：与原生 nine-patch 同参数的噪点 tile
-            // 平铺，强度按档缩放；原版无噪点。
-            foregroundDecoration: preset.noiseStrength == 0
-                ? null
-                : BoxDecoration(
-                    borderRadius: BorderRadius.circular(16),
-                    image: DecorationImage(
-                      image: AssetImage(
-                        dark
-                            ? 'assets/icon/noise_dark.png'
-                            : 'assets/icon/noise_light.png',
-                      ),
-                      repeat: ImageRepeat.repeat,
-                      opacity: preset.noiseStrength,
-                    ),
-                  ),
+            foregroundDecoration: _frostDecoration(),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,

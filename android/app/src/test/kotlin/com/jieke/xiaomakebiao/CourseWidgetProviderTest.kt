@@ -1,6 +1,7 @@
 package com.jieke.xiaomakebiao
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -66,6 +67,29 @@ class CourseWidgetProviderTest {
         assertEquals(
             "小部件样式：原版",
             CourseWidgetProvider.presetContentDescription(""),
+        )
+    }
+
+    @Test
+    fun `磨砂覆盖层仅玻璃档且默认中档`() {
+        assertNull(CourseWidgetProvider.frostDrawableRes("original", "mid"))
+        assertNull(CourseWidgetProvider.frostDrawableRes(null, "strong"))
+        assertNull(CourseWidgetProvider.frostDrawableRes("glass_mid", "off"))
+        assertEquals(
+            R.drawable.course_widget_frost_light,
+            CourseWidgetProvider.frostDrawableRes("glass_light", "light"),
+        )
+        assertEquals(
+            R.drawable.course_widget_frost_mid,
+            CourseWidgetProvider.frostDrawableRes("glass_mid", null),
+        )
+        assertEquals(
+            R.drawable.course_widget_frost_strong,
+            CourseWidgetProvider.frostDrawableRes("glass_strong", "strong"),
+        )
+        assertEquals(
+            R.drawable.course_widget_frost_mid,
+            CourseWidgetProvider.frostDrawableRes("glass_mid", "junk"),
         )
     }
 
