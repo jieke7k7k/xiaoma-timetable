@@ -98,7 +98,10 @@ f) 其他遗漏：设置页点选要不要 SnackBar、连点竞态、读预设�
 
 ## §8 实现记录
 
-（待填）
+- 2026-12-11 实现（分支 wb281，提交 12c3f93，18 文件）：原版 drawable 改回实心 + 玻璃三档 6 个新 drawable；provider onUpdate 按预设 setInt 换背景 + presetDrawableRes 纯函数 + Kotlin 单测；lib/utils/widget_style.dart 枚举 + WidgetTextColors；WidgetService.stylePreset/setStylePreset；设置页样式区（四档 SegmentedButton + 预览 mock + 深浅切换 + 连点锁 + 加载占位）；widget_preview.png 重渲染为原版实心（31,665 字节）；pubspec 升 2.24.0+68；新增 Dart 测试 6 条，既有 Divider 计数断言 2→3。
+- 本地验证：analyze 零问题；全量测试 1425 条全绿（1419 + 新增 6）。
+- g 代码审查 2026-12-11 完成（云端浏览器，jieke 账号，自动模型；对话 https://gemini.google.com/app/7db086951b10a90d ），结论 PASS 无阻断，(a)–(f) 全过。两条非阻断：第 1 条（setStylePreset 失败不回滚 UI）g 自评可接受、不改；第 2 条（预览顶栏大字体下可能溢出）已在跟进提交给顶栏两段文字加 Flexible + 省略号。
+- 材料说明：代码审查材料分两段，预览 mock/painter 与 drawable、测试按清单概括未逐字贴，已向 g 明示；逻辑代码（状态、枚举、服务、provider）逐字贴。
 
 ## §9 代码现状摘录（2026-12-11 读源码）
 

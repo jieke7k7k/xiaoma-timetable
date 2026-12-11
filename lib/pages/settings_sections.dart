@@ -1440,21 +1440,31 @@ class _WidgetStylePreview extends StatelessWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      '大三下',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: WidgetTextColors.title(dark: dark),
-                        shadows: shadow,
+                    Flexible(
+                      child: Text(
+                        '大三下',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: WidgetTextColors.title(dark: dark),
+                          shadows: shadow,
+                        ),
                       ),
                     ),
-                    Text(
-                      '12.12 第14周 周六',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: WidgetTextColors.line(dark: dark),
-                        shadows: shadow,
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Text(
+                        '12.12 第14周 周六',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: WidgetTextColors.line(dark: dark),
+                          shadows: shadow,
+                        ),
                       ),
                     ),
                   ],
