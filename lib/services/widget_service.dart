@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:home_widget/home_widget.dart';
 
 import '../database/dao.dart';
@@ -195,6 +196,17 @@ class WidgetService {
       name: _androidWidgetName,
       qualifiedAndroidName: _qualifiedAndroidName,
     );
+  }
+
+  /// 跳系统权限页开「创建桌面快捷方式」（WB_SPEC_287，HyperOS 必需）。
+  Future<void> openShortcutPermission() async {
+    try {
+      await const MethodChannel(
+        'com.jieke.xiaomakebiao/ongoing_course',
+      ).invokeMethod('openShortcutPermission');
+    } catch (e) {
+      debugPrint('跳快捷方式权限页失败：$e');
+    }
   }
 
   /// 取 [now] 起 [days] 天的备注，按 yyyy-MM-dd 分桶。

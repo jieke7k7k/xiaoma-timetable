@@ -75,6 +75,10 @@ class MainActivity : FlutterActivity() {
                         openBatteryOptimizationSettings()
                         result.success(null)
                     }
+                    "openShortcutPermission" -> {
+                        openShortcutPermission()
+                        result.success(null)
+                    }
                     "openAppDetails" -> {
                         openAppDetails()
                         result.success(null)
@@ -203,6 +207,17 @@ class MainActivity : FlutterActivity() {
             Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         } else {
             appDetailsIntent()
+        }
+        if (!startActivitySafely(intent)) openAppDetails()
+    }
+
+    /**
+     * WB_SPEC_287：HyperOS 一键添加小部件需「创建桌面快捷方式」权限，
+     * 跳 MIUI 权限编辑页；非 MIUI 或跳转失败回退应用详情页。
+     */
+    private fun openShortcutPermission() {
+        val intent = Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+            putExtra("extra_pkgname", packageName)
         }
         if (!startActivitySafely(intent)) openAppDetails()
     }

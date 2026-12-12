@@ -1497,6 +1497,9 @@ class _PinWidgetButtonState extends State<_PinWidgetButton>
   bool _lostFocus = false;
   DateTime? _tapAt;
 
+  /// 已跳权限页，返回后自动重试一次添加（WB_SPEC_287）。
+  bool _retryAfterPermission = false;
+
   @override
   void initState() {
     super.initState();
@@ -1518,6 +1521,13 @@ class _PinWidgetButtonState extends State<_PinWidgetButton>
     }
     // WB_SPEC_286 g 审查 BLOCK：系统弹窗快速取消也会失焦再恢复，
     // 5 秒内恢复视为未确认添加，弹中性说明兜底。
+    if (state == AppLifecycleState.resumed && _retryAfterPermission) {
+      _retryAfterPermission = false;
+      _tapAt = null;
+      _fallbackTimer?.cancel();
+      if (mounted) _onTap();
+      return;
+    }
     if (state == AppLifecycleState.resumed && _tapAt != null) {
       final elapsed = DateTime.now().difference(_tapAt!);
       _tapAt = null;
@@ -1578,9 +1588,23 @@ class _PinWidgetButtonState extends State<_PinWidgetButton>
               const SizedBox(height: 8),
               const Text('3. 找到「小马课表」，把今日课程小组件拖到桌面'),
               const SizedBox(height: 24),
+              // WB_SPEC_287：HyperOS 需先开创建桌面快捷方式权限，
+              // 开完返回自动重试添加。
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
+                  onPressed: () async {
+                    _retryAfterPermission = true;
+                    Navigator.of(ctx).pop();
+                    await WidgetService.instance.openShortcutPermission();
+                  },
+                  child: const Text('去开启「创建桌面快捷方式」权限'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
                   onPressed: () => Navigator.of(ctx).pop(),
                   child: const Text('知道了'),
                 ),
