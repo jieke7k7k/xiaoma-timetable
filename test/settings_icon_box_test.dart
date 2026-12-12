@@ -362,10 +362,9 @@ void main() {
       }
     });
 
-    testWidgets('小组件页：说明行 appearance，部件状态行 system', (tester) async {
+    testWidgets('小组件页：刷新行 appearance，部件状态行 system', (tester) async {
       await pumpPage(tester, const WidgetSettingsPage());
-      expect(categoryOfRow(tester, '今日课程小组件'),
-          SettingsIconCategory.appearance);
+      // WB_SPEC_286：长按说明行已删除，改一键添加按钮。
       expect(categoryOfRow(tester, '立即刷新桌面小部件'),
           SettingsIconCategory.appearance);
       expect(categoryOfRow(tester, '部件状态'), SettingsIconCategory.system);

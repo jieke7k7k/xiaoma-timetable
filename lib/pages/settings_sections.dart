@@ -1214,15 +1214,8 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
       appBar: AppBar(title: const Text('桌面小组件'), centerTitle: true),
       body: ListView(
         children: [
-          ListTile(
-            leading: const SettingsIconBox(icon: Icons.widgets_outlined, category: SettingsIconCategory.appearance),
-            title: Text(
-              '今日课程小组件',
-              style: const TextStyle(fontWeight: FontWeight.w500),
-            ),
-            subtitle: Text('长按桌面空白处 →「小组件」→ 选择「小马课表」，即可添加今日课程小组件'),
-          ),
-          // WB_SPEC_281：小部件样式预设 + 预览，插在说明行之后、立即刷新之前。
+          // WB_SPEC_286：样式区栅格卡 + 一键添加（原长按说明行删除，
+          // 降级为按钮小字与不支持时的说明弹层）。
           _WidgetStyleSection(
             preset: _preset,
             frost: _frost,
@@ -1232,6 +1225,7 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
             onFrostChanged: _selectFrost,
             onPreviewDarkChanged: (v) => setState(() => _previewDark = v),
           ),
+          const _PinWidgetButton(),
           Divider(
             height: 1,
             thickness: 0.5,
@@ -1355,103 +1349,272 @@ class _WidgetStyleSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final preset = this.preset;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const ListTile(
-          leading: SettingsIconBox(
-            icon: Icons.wallpaper_outlined,
-            category: SettingsIconCategory.appearance,
-          ),
-          title: Text(
-            '小部件样式',
-            style: TextStyle(fontWeight: FontWeight.w500),
-          ),
-          subtitle: Text('原版为默认，玻璃三档透明度递增；点选即时生效'),
+    final scheme = Theme.of(context).colorScheme;
+    // WB_SPEC_286 栅格化：样式区一张卡，标签列固定 72、控件列占满，
+    // 三组分段按钮外框等宽对齐；行距统一 12。
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+      child: Card(
+        margin: EdgeInsets.zero,
+        elevation: 0,
+        color: scheme.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
         ),
-        if (preset == null || frost == null)
-          const SizedBox(
-            height: 280,
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else ...[
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _WidgetStylePreview(
-              preset: preset,
-              frost: frost!,
-              dark: previewDark,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('预览深浅', style: TextStyle(fontSize: 14)),
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment<bool>(value: false, label: Text('浅色')),
-                    ButtonSegment<bool>(value: true, label: Text('深色')),
-                  ],
-                  selected: {previewDark},
-                  showSelectedIcon: false,
-                  style: _segmentedButtonStyle,
-                  onSelectionChanged: (s) {
-                    AppHaptics.select();
-                    onPreviewDarkChanged(s.first);
-                  },
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Align(
-              alignment: Alignment.center,
-              child: SegmentedButton<WidgetStylePreset>(
-                segments: [
-                  for (final p in WidgetStylePreset.values)
-                    ButtonSegment<WidgetStylePreset>(
-                      value: p,
-                      label: Text(p.label),
-                    ),
-                ],
-                selected: {preset},
-                showSelectedIcon: false,
-                style: _segmentedButtonStyle,
-                onSelectionChanged: isUpdating
-                    ? null
-                    : (s) => onPresetChanged(s.first),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                '小部件样式',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
               ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('磨砂', style: TextStyle(fontSize: 14)),
-                SegmentedButton<WidgetFrostLevel>(
-                  segments: [
-                    for (final f in WidgetFrostLevel.values)
-                      ButtonSegment<WidgetFrostLevel>(
-                        value: f,
-                        label: Text(f.label),
-                      ),
-                  ],
-                  selected: {frost!},
-                  showSelectedIcon: false,
-                  style: _segmentedButtonStyle,
-                  onSelectionChanged: isUpdating
-                      ? null
-                      : (s) => onFrostChanged(s.first),
+              const SizedBox(height: 4),
+              Text(
+                '原版为默认，玻璃三档透明度递增；点选即时生效',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (preset == null || frost == null)
+                const SizedBox(
+                  height: 280,
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else ...[
+                _WidgetStylePreview(
+                  preset: preset,
+                  frost: frost!,
+                  dark: previewDark,
+                ),
+                const SizedBox(height: 16),
+                _StyleRow(
+                  label: '预览深浅',
+                  child: SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment<bool>(value: false, label: Text('浅色')),
+                      ButtonSegment<bool>(value: true, label: Text('深色')),
+                    ],
+                    selected: {previewDark},
+                    showSelectedIcon: false,
+                    style: _segmentedButtonStyle,
+                    onSelectionChanged: (s) {
+                      AppHaptics.select();
+                      onPreviewDarkChanged(s.first);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _StyleRow(
+                  label: '玻璃档位',
+                  child: SegmentedButton<WidgetStylePreset>(
+                    segments: [
+                      for (final p in WidgetStylePreset.values)
+                        ButtonSegment<WidgetStylePreset>(
+                          value: p,
+                          label: Text(p.label),
+                        ),
+                    ],
+                    selected: {preset},
+                    showSelectedIcon: false,
+                    style: _segmentedButtonStyle,
+                    onSelectionChanged: isUpdating
+                        ? null
+                        : (s) => onPresetChanged(s.first),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _StyleRow(
+                  label: '磨砂强度',
+                  child: SegmentedButton<WidgetFrostLevel>(
+                    segments: [
+                      for (final f in WidgetFrostLevel.values)
+                        ButtonSegment<WidgetFrostLevel>(
+                          value: f,
+                          label: Text(f.label),
+                        ),
+                    ],
+                    selected: {frost!},
+                    showSelectedIcon: false,
+                    style: _segmentedButtonStyle,
+                    onSelectionChanged: isUpdating
+                        ? null
+                        : (s) => onFrostChanged(s.first),
+                  ),
                 ),
               ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 栅格行（WB_SPEC_286）：标签列固定 72，控件列占满剩余宽度，
+/// 所有行共用，保证控件外框左右边缘对齐。
+class _StyleRow extends StatelessWidget {
+  const _StyleRow({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        SizedBox(
+          width: 72,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 14,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
+          ),
+        ),
+        Expanded(child: child),
+      ],
+    );
+  }
+}
+
+/// 一键添加小部件（WB_SPEC_286）：支持则拉系统弹窗；不支持或弹窗
+/// 未拉起（2.5 秒内 App 未失焦，HyperOS 常见）弹手动添加说明。
+class _PinWidgetButton extends StatefulWidget {
+  const _PinWidgetButton();
+
+  @override
+  State<_PinWidgetButton> createState() => _PinWidgetButtonState();
+}
+
+class _PinWidgetButtonState extends State<_PinWidgetButton>
+    with WidgetsBindingObserver {
+  Timer? _fallbackTimer;
+  bool _lostFocus = false;
+  DateTime? _tapAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    _fallbackTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _lostFocus = true;
+    }
+    // WB_SPEC_286 g 审查 BLOCK：系统弹窗快速取消也会失焦再恢复，
+    // 5 秒内恢复视为未确认添加，弹中性说明兜底。
+    if (state == AppLifecycleState.resumed && _tapAt != null) {
+      final elapsed = DateTime.now().difference(_tapAt!);
+      _tapAt = null;
+      _fallbackTimer?.cancel();
+      if (elapsed < const Duration(seconds: 5) && mounted) {
+        _showManualSheet(neutral: true);
+      }
+    }
+  }
+
+  Future<void> _onTap() async {
+    AppHaptics.tap();
+    final supported = await WidgetService.instance.isPinSupported();
+    if (!mounted) return;
+    if (!supported) {
+      _showManualSheet();
+      return;
+    }
+    _lostFocus = false;
+    _tapAt = DateTime.now();
+    _fallbackTimer?.cancel();
+    try {
+      await WidgetService.instance.requestPin();
+    } catch (_) {
+      if (mounted) _showManualSheet();
+      return;
+    }
+    _fallbackTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (mounted && !_lostFocus) {
+        _tapAt = null;
+        _showManualSheet();
+      }
+    });
+  }
+
+  void _showManualSheet({bool neutral = false}) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '手动添加小部件',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+              ),
+              if (neutral) ...[
+                const SizedBox(height: 8),
+                const Text('如果桌面上没出现小部件，可按以下步骤手动添加。'),
+              ],
+              const SizedBox(height: 16),
+              const Text('1. 长按桌面空白处'),
+              const SizedBox(height: 8),
+              const Text('2. 点「添加小部件」或「窗口小工具」'),
+              const SizedBox(height: 8),
+              const Text('3. 找到「小马课表」，把今日课程小组件拖到桌面'),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('知道了'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 52,
+            child: FilledButton.icon(
+              onPressed: _onTap,
+              icon: const Icon(Icons.add_to_home_screen_outlined),
+              label: const Text('添加到桌面'),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '点击后在系统弹窗中确认；也可长按桌面空白处手动添加。',
+            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
         ],
-      ],
+      ),
     );
   }
 }
@@ -1479,21 +1642,36 @@ class _WidgetStylePreview extends StatelessWidget {
         frost == WidgetFrostLevel.off) {
       return null;
     }
+    // WB_SPEC_286：与原生覆盖层同参数表（光泽/洗色随档位拉开）。
     final s = frost.strength;
-    final sheenAlpha = (dark ? 0.14 : 0.22) * s;
+    final sheenAlpha = switch (frost) {
+      WidgetFrostLevel.light => dark ? 0.09 : 0.14,
+      WidgetFrostLevel.mid => dark ? 0.24 : 0.36,
+      WidgetFrostLevel.strong => dark ? 0.38 : 0.55,
+      WidgetFrostLevel.off => 0.0,
+    };
     final cutoff = dark ? 0.32 : 0.38;
-    final wash = frost == WidgetFrostLevel.strong
-        ? (dark
-              ? Colors.black.withValues(alpha: 0.15)
-              : Colors.white.withValues(alpha: 0.12))
-        : Colors.transparent;
+    final washAlpha = switch (frost) {
+      WidgetFrostLevel.mid => dark ? 0.14 : 0.10,
+      WidgetFrostLevel.strong => dark ? 0.34 : 0.28,
+      _ => 0.0,
+    };
+    final wash = washAlpha == 0
+        ? Colors.transparent
+        : (dark ? Colors.black : Colors.white).withValues(alpha: washAlpha);
     final top = Color.alphaBlend(
       Colors.white.withValues(alpha: sheenAlpha.clamp(0.0, 1.0)),
       wash,
     );
+    final bottomAlpha = switch (frost) {
+      WidgetFrostLevel.light => 0.04,
+      WidgetFrostLevel.mid => 0.10,
+      WidgetFrostLevel.strong => 0.16,
+      WidgetFrostLevel.off => 0.0,
+    };
     final bottom = dark
         ? Color.alphaBlend(
-            Colors.black.withValues(alpha: (0.10 * s).clamp(0.0, 1.0)),
+            Colors.black.withValues(alpha: bottomAlpha),
             wash,
           )
         : wash;

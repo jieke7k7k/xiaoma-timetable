@@ -117,9 +117,9 @@ abstract final class WidgetTextColors {
 /// CourseWidgetProvider.frostDrawableRes 的 when 分支对齐，改一处须同步。
 enum WidgetFrostLevel {
   off(storageValue: 'off', label: '关闭', strength: 0),
-  light(storageValue: 'light', label: '轻', strength: 0.5),
+  light(storageValue: 'light', label: '轻', strength: 0.3),
   mid(storageValue: 'mid', label: '中', strength: 1.0),
-  strong(storageValue: 'strong', label: '强', strength: 1.6);
+  strong(storageValue: 'strong', label: '强', strength: 1.0);
 
   const WidgetFrostLevel({
     required this.storageValue,
