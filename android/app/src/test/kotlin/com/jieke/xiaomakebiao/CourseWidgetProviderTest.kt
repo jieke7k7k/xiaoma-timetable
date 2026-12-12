@@ -7,7 +7,7 @@ import org.junit.Test
 /**
  * 桌面小部件样式预设映射的纯 JVM 单测（WB_SPEC_281）
  *
- * 测 [CourseWidgetProvider.presetDrawableRes] 与
+ * 测 [CourseWidgetProvider.presetBgViewId] 与
  * [CourseWidgetProvider.presetContentDescription] 两块纯映射：
  * 四档存储值各自对应 drawable，无键 / 未知值一律回原版。
  * 存储值与 Dart 端 WidgetStylePreset.storageValue 对齐，改一处须同步另一处。
@@ -17,28 +17,28 @@ class CourseWidgetProviderTest {
     @Test
     fun `原版与默认回原版背景`() {
         assertEquals(
-            R.drawable.course_widget_background,
-            CourseWidgetProvider.presetDrawableRes("original"),
+            R.id.widget_bg_original,
+            CourseWidgetProvider.presetBgViewId("original"),
         )
         assertEquals(
-            R.drawable.course_widget_background,
-            CourseWidgetProvider.presetDrawableRes(null),
+            R.id.widget_bg_original,
+            CourseWidgetProvider.presetBgViewId(null),
         )
     }
 
     @Test
     fun `玻璃三档各对应自己的背景`() {
         assertEquals(
-            R.drawable.course_widget_bg_glass_light,
-            CourseWidgetProvider.presetDrawableRes("glass_light"),
+            R.id.widget_bg_glass_light,
+            CourseWidgetProvider.presetBgViewId("glass_light"),
         )
         assertEquals(
-            R.drawable.course_widget_bg_glass_mid,
-            CourseWidgetProvider.presetDrawableRes("glass_mid"),
+            R.id.widget_bg_glass_mid,
+            CourseWidgetProvider.presetBgViewId("glass_mid"),
         )
         assertEquals(
-            R.drawable.course_widget_bg_glass_strong,
-            CourseWidgetProvider.presetDrawableRes("glass_strong"),
+            R.id.widget_bg_glass_strong,
+            CourseWidgetProvider.presetBgViewId("glass_strong"),
         )
     }
 
@@ -96,12 +96,12 @@ class CourseWidgetProviderTest {
     @Test
     fun `未知值回原版不黑框`() {
         assertEquals(
-            R.drawable.course_widget_background,
-            CourseWidgetProvider.presetDrawableRes("glass"),
+            R.id.widget_bg_original,
+            CourseWidgetProvider.presetBgViewId("glass"),
         )
         assertEquals(
-            R.drawable.course_widget_background,
-            CourseWidgetProvider.presetDrawableRes(""),
+            R.id.widget_bg_original,
+            CourseWidgetProvider.presetBgViewId(""),
         )
     }
 }

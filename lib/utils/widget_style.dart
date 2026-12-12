@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 /// course_widget_frost_*.9.png（WB_SPEC_284）。本枚举的填充与描边色值
 /// 必须与原生背景逐字对齐——设置页预览靠它模拟真机效果，改一处须同步
 /// 另一处。
-/// 存储值与原生 CourseWidgetProvider.presetDrawableRes 的 when 分支对齐，
+/// 存储值与原生 CourseWidgetProvider.presetBgViewId 的 when 分支对齐，
 /// 同样改一处须同步另一处。
 enum WidgetStylePreset {
   /// 原版实心（默认）：浅 #F8F8F8 / 深 #2B2B2B，无描边。

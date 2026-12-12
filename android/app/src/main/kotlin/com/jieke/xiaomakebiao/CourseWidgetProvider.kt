@@ -59,16 +59,22 @@ class CourseWidgetProvider : HomeWidgetProvider() {
             runCatching {
                 val views = RemoteViews(context.packageName, R.layout.course_widget)
                 render(views, payload, maxHeightDp(manager, id), fontScale)
-                // WB_SPEC_281：按样式预设换背景 drawable（原版/玻璃三档）。
-                // setInt 反射调用 View.setBackgroundResource；资源 ID 解析仍走
-                // 限定符，深色自动取 drawable-night；shape 无 padding 标签，
-                // 根布局 XML 的 padding 14dp 被系统保留。
+                // WB_SPEC_287：背景四档预置层只控显隐（background 写死
+                // XML）。禁用 setInt setBackgroundResource：与 285 磨砂层
+                // 同病，HyperOS 启动器 reapply 跨包加载 drawable 极慢。
                 val stylePreset = data.getString(KEY_STYLE_PRESET, null)
-                views.setInt(
-                    R.id.widget_root,
-                    "setBackgroundResource",
-                    presetDrawableRes(stylePreset),
-                )
+                val bgView = presetBgViewId(stylePreset)
+                for (viewId in intArrayOf(
+                    R.id.widget_bg_original,
+                    R.id.widget_bg_glass_light,
+                    R.id.widget_bg_glass_mid,
+                    R.id.widget_bg_glass_strong,
+                )) {
+                    views.setViewVisibility(
+                        viewId,
+                        if (viewId == bgView) View.VISIBLE else View.GONE,
+                    )
+                }
                 // WB_SPEC_282：每档写不同的 contentDescription，让 RemoteViews
                 // 必然随档位变化，防 HyperOS 缓存吞掉纯背景变化。
                 views.setContentDescription(R.id.widget_root, presetContentDescription(stylePreset))
@@ -509,11 +515,11 @@ class CourseWidgetProvider : HomeWidgetProvider() {
          * 无键 / 未知值一律回原版，绝不因脏数据变黑框。
          * 存储值与 Dart 端 WidgetStylePreset.storageValue 对齐。
          */
-        internal fun presetDrawableRes(preset: String?): Int = when (preset) {
-            "glass_light" -> R.drawable.course_widget_bg_glass_light
-            "glass_mid" -> R.drawable.course_widget_bg_glass_mid
-            "glass_strong" -> R.drawable.course_widget_bg_glass_strong
-            else -> R.drawable.course_widget_background
+        internal fun presetBgViewId(preset: String?): Int = when (preset) {
+            "glass_light" -> R.id.widget_bg_glass_light
+            "glass_mid" -> R.id.widget_bg_glass_mid
+            "glass_strong" -> R.id.widget_bg_glass_strong
+            else -> R.id.widget_bg_original
         }
 
         /**
