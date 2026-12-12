@@ -1709,13 +1709,24 @@ class _FullBand extends StatelessWidget {
     // 名称已由固定时间轴占位画，再在每页里画一份居中「午间 12:00–14:00」，
     // 切周滑到中途会出现双份重影。时间轴外（axisWidth > 0，如导出图）
     // 仍画时间轴段名称 + 居中名称与时间段。
+    // WB_SPEC_285：分隔带做圆角并左右留缝，与节次格/课程卡的圆角语言
+    // 一致（此前通栏直角贴边，与全屏圆角格格不入）。
+    final decoration = BoxDecoration(
+      color: bg,
+      borderRadius: BorderRadius.circular(AppRadii.chip),
+    );
     if (axisWidth == 0) {
-      return Container(height: kBandHeight, color: bg);
+      return Container(
+        height: kBandHeight,
+        margin: const EdgeInsets.symmetric(horizontal: 3),
+        decoration: decoration,
+      );
     }
     final divider = scheme.outlineVariant.withValues(alpha: 0.6);
     return Container(
       height: kBandHeight,
-      color: bg,
+      margin: const EdgeInsets.symmetric(horizontal: 3),
+      decoration: decoration,
       child: Row(
         children: [
           SizedBox(

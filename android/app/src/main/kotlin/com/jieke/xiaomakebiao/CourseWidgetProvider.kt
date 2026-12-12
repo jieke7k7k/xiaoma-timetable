@@ -72,14 +72,20 @@ class CourseWidgetProvider : HomeWidgetProvider() {
                 // WB_SPEC_282：每档写不同的 contentDescription，让 RemoteViews
                 // 必然随档位变化，防 HyperOS 缓存吞掉纯背景变化。
                 views.setContentDescription(R.id.widget_root, presetContentDescription(stylePreset))
-                // WB_SPEC_284：磨砂柔光覆盖层按 widget_frost_level 切换，
-                // 关闭或原版样式时隐藏；覆盖层在内容之下不拦截点击。
-                val frostRes = frostDrawableRes(stylePreset, data.getString(KEY_FROST_LEVEL, null))
-                if (frostRes != null) {
-                    views.setImageViewResource(R.id.widget_frost, frostRes)
-                    views.setViewVisibility(R.id.widget_frost, View.VISIBLE)
-                } else {
-                    views.setViewVisibility(R.id.widget_frost, View.GONE)
+                // WB_SPEC_284/285：磨砂柔光覆盖层三档 src 写死在布局里，
+                // 这里只控显隐。禁用 setImageViewResource：HyperOS 启动器
+                // reapply 时跨包加载 nine-patch 失败会静默吞掉整个更新，
+                // 表现为切换档位桌面不变（285 真机实测）。
+                val frostView = frostViewId(stylePreset, data.getString(KEY_FROST_LEVEL, null))
+                for (viewId in intArrayOf(
+                    R.id.widget_frost_light,
+                    R.id.widget_frost_mid,
+                    R.id.widget_frost_strong,
+                )) {
+                    views.setViewVisibility(
+                        viewId,
+                        if (viewId == frostView) View.VISIBLE else View.GONE,
+                    )
                 }
                 views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, id))
                 manager.updateAppWidget(id, views)
@@ -527,15 +533,15 @@ class CourseWidgetProvider : HomeWidgetProvider() {
          * 原版 / 关闭 / 未知值回 null（隐藏覆盖层）；无键默认中档。
          * 存储值与 Dart 端 WidgetFrostLevel.storageValue 对齐。
          */
-        internal fun frostDrawableRes(preset: String?, frost: String?): Int? {
+        internal fun frostViewId(preset: String?, frost: String?): Int? {
             if (preset != "glass_light" && preset != "glass_mid" && preset != "glass_strong") {
                 return null
             }
             return when (frost) {
                 "off" -> null
-                "light" -> R.drawable.course_widget_frost_light
-                "strong" -> R.drawable.course_widget_frost_strong
-                else -> R.drawable.course_widget_frost_mid
+                "light" -> R.id.widget_frost_light
+                "strong" -> R.id.widget_frost_strong
+                else -> R.id.widget_frost_mid
             }
         }
 

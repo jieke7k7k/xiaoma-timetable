@@ -12,10 +12,12 @@
     android:layout_height="match_parent"
     android:background="@drawable/course_widget_background">
 
-    <!-- WB_SPEC_284：磨砂柔光覆盖层（渐变光泽+微粒 nine-patch，圆角烘进
-         alpha），在内容之下；关闭磨砂或原版样式时 provider 隐藏它 -->
+    <!-- WB_SPEC_284/285：磨砂柔光覆盖层三档（渐变光泽+微粒 nine-patch，
+         圆角烘进 alpha），在内容之下。src 必须写死在 XML、provider 只控
+         显隐：setImageViewResource 会让 HyperOS 启动器 reapply 时跨包加载
+         nine-patch 失败，静默吞掉整个更新（285 实测）。 -->
     <ImageView
-        android:id="@+id/widget_frost"
+        android:id="@+id/widget_frost_light"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clickable="false"
@@ -23,6 +25,29 @@
         android:focusable="false"
         android:importantForAccessibility="no"
         android:scaleType="fitXY"
+        android:src="@drawable/course_widget_frost_light"
+        android:visibility="gone" />
+    <ImageView
+        android:id="@+id/widget_frost_mid"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:contentDescription="@null"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/course_widget_frost_mid"
+        android:visibility="gone" />
+    <ImageView
+        android:id="@+id/widget_frost_strong"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:contentDescription="@null"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/course_widget_frost_strong"
         android:visibility="gone" />
 
     <LinearLayout

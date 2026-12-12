@@ -1111,7 +1111,12 @@ class SemesterSingleImageSheet extends StatelessWidget {
                       width: width,
                       height: kBandHeight,
                       child: Container(
-                        color: bandBg,
+                        // WB_SPEC_285：与周视图一致，分隔带圆角+左右留缝
+                        margin: const EdgeInsets.symmetric(horizontal: 3),
+                        decoration: BoxDecoration(
+                          color: bandBg,
+                          borderRadius: BorderRadius.circular(AppRadii.chip),
+                        ),
                         child: Row(
                           children: [
                             SizedBox(
