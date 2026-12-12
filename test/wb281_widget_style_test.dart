@@ -58,9 +58,9 @@ void main() {
 
       // 磨砂强度（WB_SPEC_284）：关闭/轻/中/强，默认中，未知回中。
       expect(WidgetFrostLevel.off.strength, 0);
-      expect(WidgetFrostLevel.light.strength, 0.5);
+      expect(WidgetFrostLevel.light.strength, 0.3);
       expect(WidgetFrostLevel.mid.strength, 1.0);
-      expect(WidgetFrostLevel.strong.strength, 1.6);
+      expect(WidgetFrostLevel.strong.strength, 1.0);
       expect(WidgetFrostLevel.fromStorageValue(null), WidgetFrostLevel.mid);
       expect(WidgetFrostLevel.fromStorageValue('off'), WidgetFrostLevel.off);
       expect(
@@ -161,6 +161,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       expect(previewColor(tester), const Color(0xFF2B2B2B));
       expect(store['widget_style_preset'], 'original');
+    });
+
+    testWidgets('286 栅格标签齐全，一键添加不支持时弹手动说明', (tester) async {
+      await pumpPage(tester);
+      expect(find.text('预览深浅'), findsOneWidget);
+      expect(find.text('玻璃档位'), findsOneWidget);
+      expect(find.text('磨砂强度'), findsOneWidget);
+      expect(find.text('添加到桌面'), findsOneWidget);
+      await tester.tap(find.text('添加到桌面'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('手动添加小部件'), findsOneWidget);
     });
   });
 }

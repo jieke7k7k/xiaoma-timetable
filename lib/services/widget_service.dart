@@ -178,6 +178,25 @@ class WidgetService {
     }
   }
 
+  /// 一键添加小部件是否受当前启动器支持（WB_SPEC_286）。
+  Future<bool> isPinSupported() async {
+    try {
+      return await HomeWidget.isRequestPinWidgetSupported() ?? false;
+    } catch (e) {
+      debugPrint('查询一键添加支持失败：$e');
+      return false;
+    }
+  }
+
+  /// 请求把小部件钉到桌面（WB_SPEC_286）：系统弹窗由启动器接管，
+  /// 无可靠成功回调，调用方不承诺添加成功。
+  Future<void> requestPin() async {
+    await HomeWidget.requestPinWidget(
+      name: _androidWidgetName,
+      qualifiedAndroidName: _qualifiedAndroidName,
+    );
+  }
+
   /// 取 [now] 起 [days] 天的备注，按 yyyy-MM-dd 分桶。
   /// 读库失败（表不存在等）吞掉返回空表——小部件没有备注也要能照常显示课程，
   /// 绝不让「备注读不到」把整份 payload 拖垮成黑框。

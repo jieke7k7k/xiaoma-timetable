@@ -311,6 +311,10 @@ void main() {
   group('WB_SPEC_219：桌面小组件页承接移入的两项', () {
     testWidgets('立即刷新桌面小部件、部件状态出现在 WidgetSettingsPage 且用 Divider 隔开',
         (tester) async {
+      // WB_SPEC_286：样式卡变高，放大视口让整页一次建完。
+      tester.view.physicalSize = const Size(1080, 3600);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(
         const ProviderScope(
           child: MaterialApp(home: WidgetSettingsPage()),
@@ -318,17 +322,18 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('今日课程小组件'), findsOneWidget);
+      // WB_SPEC_286：说明行删除，样式卡 + 一键添加按钮在前。
+      expect(find.text('小部件样式'), findsOneWidget);
+      expect(find.text('添加到桌面'), findsOneWidget);
       expect(find.text('立即刷新桌面小部件'), findsOneWidget);
       expect(find.text('部件状态'), findsOneWidget);
-      // WB_SPEC_281 在说明行与立即刷新之间加了样式区，Divider 由 2 条变 3 条
       expect(find.byType(Divider), findsNWidgets(3));
 
-      final yGuide = tester.getTopLeft(find.text('今日课程小组件')).dy;
+      final yGuide = tester.getTopLeft(find.text('小部件样式')).dy;
       final yRefresh = tester.getTopLeft(find.text('立即刷新桌面小部件')).dy;
       final yStatus = tester.getTopLeft(find.text('部件状态')).dy;
       expect(yRefresh, greaterThan(yGuide),
-          reason: '两项应追加在「今日课程小组件」说明行之后');
+          reason: '两项应追加在样式区之后');
       expect(yStatus, greaterThan(yRefresh));
     });
   });
