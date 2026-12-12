@@ -202,7 +202,7 @@ class WidgetService {
   Future<void> openShortcutPermission() async {
     try {
       await const MethodChannel(
-        'com.jieke.xiaomakebiao/ongoing_course',
+        'com.jieke.xiaomakebiao/device',
       ).invokeMethod('openShortcutPermission');
     } catch (e) {
       debugPrint('跳快捷方式权限页失败：$e');

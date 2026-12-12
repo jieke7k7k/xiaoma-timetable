@@ -15,24 +15,24 @@
          显隐。禁用 setInt setBackgroundResource：与 285 的
          setImageViewResource 同病，HyperOS 启动器 reapply 跨包加载
          drawable 极慢，切换档位桌面迟迟不变。 -->
-    <View
+    <FrameLayout
         android:id="@+id/widget_bg_original"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@drawable/course_widget_background" />
-    <View
+    <FrameLayout
         android:id="@+id/widget_bg_glass_light"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@drawable/course_widget_bg_glass_light"
         android:visibility="gone" />
-    <View
+    <FrameLayout
         android:id="@+id/widget_bg_glass_mid"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@drawable/course_widget_bg_glass_mid"
         android:visibility="gone" />
-    <View
+    <FrameLayout
         android:id="@+id/widget_bg_glass_strong"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
