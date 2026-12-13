@@ -1887,8 +1887,12 @@ class _TimeAxis extends StatelessWidget {
               if (b.after == slots[i].section)
                 Container(
                   height: kBandHeight,
-                  color: colorScheme.surfaceContainerHighest.withValues(
-                    alpha: 0.6,
+                  margin: const EdgeInsets.symmetric(horizontal: 3),
+                  decoration: BoxDecoration(
+                    color: colorScheme.surfaceContainerHighest.withValues(
+                      alpha: 0.6,
+                    ),
+                    borderRadius: BorderRadius.circular(AppRadii.chip),
                   ),
                   alignment: Alignment.center,
                   child: Text(
