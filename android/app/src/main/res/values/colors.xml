@@ -5,5 +5,5 @@
     <color name="widget_line_color">#444444</color>
     <color name="widget_sub_color">#8A8A8A</color>
     <!-- 小组件文字阴影色（WB_SPEC_280）：浅色加轻微深色阴影，深色夜值为透明即不加 -->
-    <color name="widget_text_shadow">#40000000</color>
+    <color name="widget_text_shadow">#59000000</color>
 </resources>

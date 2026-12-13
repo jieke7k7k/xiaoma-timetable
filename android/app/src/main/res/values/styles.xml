@@ -20,6 +20,6 @@
         <item name="android:shadowColor">@color/widget_text_shadow</item>
         <item name="android:shadowDx">0</item>
         <item name="android:shadowDy">1</item>
-        <item name="android:shadowRadius">1.5</item>
+        <item name="android:shadowRadius">2.0</item>
     </style>
 </resources>
