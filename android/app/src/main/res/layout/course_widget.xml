@@ -16,27 +16,51 @@
          setImageViewResource 同病，HyperOS 启动器 reapply 跨包加载
          drawable 极慢，切换档位桌面迟迟不变。 -->
     <FrameLayout
-        android:id="@+id/widget_bg_original"
+        android:id="@+id/widget_bg_original_light"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@drawable/course_widget_background" />
     <FrameLayout
-        android:id="@+id/widget_bg_glass_light"
+        android:id="@+id/widget_bg_glass_light_light"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@drawable/course_widget_bg_glass_light"
         android:visibility="gone" />
     <FrameLayout
-        android:id="@+id/widget_bg_glass_mid"
+        android:id="@+id/widget_bg_glass_mid_light"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@drawable/course_widget_bg_glass_mid"
         android:visibility="gone" />
     <FrameLayout
-        android:id="@+id/widget_bg_glass_strong"
+        android:id="@+id/widget_bg_glass_strong_light"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@drawable/course_widget_bg_glass_strong"
+        android:visibility="gone" />
+    <FrameLayout
+        android:id="@+id/widget_bg_original_dark"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/course_widget_background_dark"
+        android:visibility="gone" />
+    <FrameLayout
+        android:id="@+id/widget_bg_glass_light_dark"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/course_widget_bg_glass_light_dark"
+        android:visibility="gone" />
+    <FrameLayout
+        android:id="@+id/widget_bg_glass_mid_dark"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/course_widget_bg_glass_mid_dark"
+        android:visibility="gone" />
+    <FrameLayout
+        android:id="@+id/widget_bg_glass_strong_dark"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/course_widget_bg_glass_strong_dark"
         android:visibility="gone" />
 
     <!-- WB_SPEC_284/285：磨砂柔光覆盖层三档（渐变光泽+微粒 nine-patch，
@@ -44,7 +68,7 @@
          显隐：setImageViewResource 会让 HyperOS 启动器 reapply 时跨包加载
          nine-patch 失败，静默吞掉整个更新（285 实测）。 -->
     <ImageView
-        android:id="@+id/widget_frost_light"
+        android:id="@+id/widget_frost_light_light"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clickable="false"
@@ -55,7 +79,7 @@
         android:src="@drawable/course_widget_frost_light"
         android:visibility="gone" />
     <ImageView
-        android:id="@+id/widget_frost_mid"
+        android:id="@+id/widget_frost_mid_light"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clickable="false"
@@ -66,7 +90,7 @@
         android:src="@drawable/course_widget_frost_mid"
         android:visibility="gone" />
     <ImageView
-        android:id="@+id/widget_frost_strong"
+        android:id="@+id/widget_frost_strong_light"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clickable="false"
@@ -75,6 +99,39 @@
         android:importantForAccessibility="no"
         android:scaleType="fitXY"
         android:src="@drawable/course_widget_frost_strong"
+        android:visibility="gone" />
+    <ImageView
+        android:id="@+id/widget_frost_light_dark"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:contentDescription="@null"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/course_widget_frost_light_dark"
+        android:visibility="gone" />
+    <ImageView
+        android:id="@+id/widget_frost_mid_dark"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:contentDescription="@null"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/course_widget_frost_mid_dark"
+        android:visibility="gone" />
+    <ImageView
+        android:id="@+id/widget_frost_strong_dark"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:contentDescription="@null"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/course_widget_frost_strong_dark"
         android:visibility="gone" />
 
     <LinearLayout

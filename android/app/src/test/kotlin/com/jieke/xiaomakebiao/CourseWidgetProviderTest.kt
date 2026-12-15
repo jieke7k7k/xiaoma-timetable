@@ -1,7 +1,9 @@
 package com.jieke.xiaomakebiao
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -17,28 +19,28 @@ class CourseWidgetProviderTest {
     @Test
     fun `原版与默认回原版背景`() {
         assertEquals(
-            R.id.widget_bg_original,
-            CourseWidgetProvider.presetBgViewId("original"),
+            R.id.widget_bg_original_light,
+            CourseWidgetProvider.presetBgViewId("original", false),
         )
         assertEquals(
-            R.id.widget_bg_original,
-            CourseWidgetProvider.presetBgViewId(null),
+            R.id.widget_bg_original_light,
+            CourseWidgetProvider.presetBgViewId(null, false),
         )
     }
 
     @Test
     fun `玻璃三档各对应自己的背景`() {
         assertEquals(
-            R.id.widget_bg_glass_light,
-            CourseWidgetProvider.presetBgViewId("glass_light"),
+            R.id.widget_bg_glass_light_light,
+            CourseWidgetProvider.presetBgViewId("glass_light", false),
         )
         assertEquals(
-            R.id.widget_bg_glass_mid,
-            CourseWidgetProvider.presetBgViewId("glass_mid"),
+            R.id.widget_bg_glass_mid_light,
+            CourseWidgetProvider.presetBgViewId("glass_mid", false),
         )
         assertEquals(
-            R.id.widget_bg_glass_strong,
-            CourseWidgetProvider.presetBgViewId("glass_strong"),
+            R.id.widget_bg_glass_strong_light,
+            CourseWidgetProvider.presetBgViewId("glass_strong", false),
         )
     }
 
@@ -72,36 +74,54 @@ class CourseWidgetProviderTest {
 
     @Test
     fun `磨砂覆盖层仅玻璃档且默认中档`() {
-        assertNull(CourseWidgetProvider.frostViewId("original", "mid"))
-        assertNull(CourseWidgetProvider.frostViewId(null, "strong"))
-        assertNull(CourseWidgetProvider.frostViewId("glass_mid", "off"))
+        assertNull(CourseWidgetProvider.frostViewId("original", "mid", false))
+        assertNull(CourseWidgetProvider.frostViewId(null, "strong", false))
+        assertNull(CourseWidgetProvider.frostViewId("glass_mid", "off", false))
         assertEquals(
-            R.id.widget_frost_light,
-            CourseWidgetProvider.frostViewId("glass_light", "light"),
+            R.id.widget_frost_light_light,
+            CourseWidgetProvider.frostViewId("glass_light", "light", false),
         )
         assertEquals(
-            R.id.widget_frost_mid,
-            CourseWidgetProvider.frostViewId("glass_mid", null),
+            R.id.widget_frost_mid_light,
+            CourseWidgetProvider.frostViewId("glass_mid", null, false),
         )
         assertEquals(
-            R.id.widget_frost_strong,
-            CourseWidgetProvider.frostViewId("glass_strong", "strong"),
+            R.id.widget_frost_strong_light,
+            CourseWidgetProvider.frostViewId("glass_strong", "strong", false),
         )
         assertEquals(
-            R.id.widget_frost_mid,
-            CourseWidgetProvider.frostViewId("glass_mid", "junk"),
+            R.id.widget_frost_mid_light,
+            CourseWidgetProvider.frostViewId("glass_mid", "junk", false),
         )
     }
 
     @Test
     fun `未知值回原版不黑框`() {
         assertEquals(
-            R.id.widget_bg_original,
-            CourseWidgetProvider.presetBgViewId("glass"),
+            R.id.widget_bg_original_light,
+            CourseWidgetProvider.presetBgViewId("glass", false),
         )
         assertEquals(
-            R.id.widget_bg_original,
-            CourseWidgetProvider.presetBgViewId(""),
+            R.id.widget_bg_original_light,
+            CourseWidgetProvider.presetBgViewId("", false),
+        )
+    }
+
+    @Test
+    fun `有效深浅三档六组合`() {
+        assertFalse(CourseWidgetProvider.effectiveDark("light", true))
+        assertFalse(CourseWidgetProvider.effectiveDark("light", false))
+        assertTrue(CourseWidgetProvider.effectiveDark("dark", false))
+        assertTrue(CourseWidgetProvider.effectiveDark("dark", true))
+        assertTrue(CourseWidgetProvider.effectiveDark("system", true))
+        assertFalse(CourseWidgetProvider.effectiveDark(null, false))
+        assertEquals(
+            R.id.widget_bg_glass_mid_dark,
+            CourseWidgetProvider.presetBgViewId("glass_mid", true),
+        )
+        assertEquals(
+            R.id.widget_frost_strong_dark,
+            CourseWidgetProvider.frostViewId("glass_strong", "strong", true),
         )
     }
 }
