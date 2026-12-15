@@ -97,11 +97,11 @@ enum WidgetStylePreset {
 /// 的 widget_* 对齐，改一处须同步另一处）。
 abstract final class WidgetTextColors {
   static const Color lightTitle = Color(0xFF1A1A1A);
-  static const Color lightLine = Color(0xFF444444);
-  static const Color lightSub = Color(0xFF8A8A8A);
+  static const Color lightLine = Color(0xFF333333);
+  static const Color lightSub = Color(0xFF555555);
 
   /// 浅色文字阴影（与 widget_text_shadow 浅色值对齐；深色为透明，不画）。
-  static const Color lightShadow = Color(0x40000000);
+  static const Color lightShadow = Color(0x59000000);
 
   static const Color darkTitle = Color(0xFFEAE6E0);
   static const Color darkLine = Color(0xFFB8B4AE);
@@ -143,5 +143,32 @@ enum WidgetFrostLevel {
       if (level.storageValue == value) return level;
     }
     return WidgetFrostLevel.mid;
+  }
+}
+
+/// 小部件深浅模式（WB_SPEC_292）：跟随系统（默认）/ 固定浅色 / 固定深色。
+/// 存储值与原生 CourseWidgetProvider.effectiveDark 对齐，改一处须同步。
+enum WidgetThemeMode {
+  system(storageValue: 'system', label: '跟随系统'),
+  light(storageValue: 'light', label: '浅色'),
+  dark(storageValue: 'dark', label: '深色');
+
+  const WidgetThemeMode({required this.storageValue, required this.label});
+
+  final String storageValue;
+  final String label;
+
+  /// 有效深浅：固定档压过系统，跟随读系统。
+  bool effectiveDark({required bool systemDark}) => switch (this) {
+        WidgetThemeMode.light => false,
+        WidgetThemeMode.dark => true,
+        WidgetThemeMode.system => systemDark,
+      };
+
+  static WidgetThemeMode fromStorageValue(String? value) {
+    for (final mode in values) {
+      if (mode.storageValue == value) return mode;
+    }
+    return WidgetThemeMode.system;
   }
 }

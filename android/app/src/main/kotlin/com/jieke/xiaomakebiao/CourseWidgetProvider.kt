@@ -63,13 +63,15 @@ class CourseWidgetProvider : HomeWidgetProvider() {
                 // XML）。禁用 setInt setBackgroundResource：与 285 磨砂层
                 // 同病，HyperOS 启动器 reapply 跨包加载 drawable 极慢。
                 val stylePreset = data.getString(KEY_STYLE_PRESET, null)
-                val bgView = presetBgViewId(stylePreset)
-                for (viewId in intArrayOf(
-                    R.id.widget_bg_original,
-                    R.id.widget_bg_glass_light,
-                    R.id.widget_bg_glass_mid,
-                    R.id.widget_bg_glass_strong,
-                )) {
+                // WB_SPEC_292：有效深浅单一解析，背景/磨砂/文字全消费它。
+                val dark = effectiveDark(
+                    data.getString(KEY_THEME_MODE, null),
+                    (context.resources.configuration.uiMode and
+                        android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                        android.content.res.Configuration.UI_MODE_NIGHT_YES,
+                )
+                val bgView = presetBgViewId(stylePreset, dark)
+                for (viewId in BG_VIEW_IDS) {
                     views.setViewVisibility(
                         viewId,
                         if (viewId == bgView) View.VISIBLE else View.GONE,
@@ -77,22 +79,22 @@ class CourseWidgetProvider : HomeWidgetProvider() {
                 }
                 // WB_SPEC_282：每档写不同的 contentDescription，让 RemoteViews
                 // 必然随档位变化，防 HyperOS 缓存吞掉纯背景变化。
-                views.setContentDescription(R.id.widget_root, presetContentDescription(stylePreset))
+                views.setContentDescription(R.id.widget_root, presetContentDescription(stylePreset) + if (dark) "，深色" else "，浅色")
                 // WB_SPEC_284/285：磨砂柔光覆盖层三档 src 写死在布局里，
                 // 这里只控显隐。禁用 setImageViewResource：HyperOS 启动器
                 // reapply 时跨包加载 nine-patch 失败会静默吞掉整个更新，
                 // 表现为切换档位桌面不变（285 真机实测）。
-                val frostView = frostViewId(stylePreset, data.getString(KEY_FROST_LEVEL, null))
-                for (viewId in intArrayOf(
-                    R.id.widget_frost_light,
-                    R.id.widget_frost_mid,
-                    R.id.widget_frost_strong,
-                )) {
+                val frostView = frostViewId(stylePreset, data.getString(KEY_FROST_LEVEL, null), dark)
+                for (viewId in FROST_VIEW_IDS) {
                     views.setViewVisibility(
                         viewId,
                         if (viewId == frostView) View.VISIBLE else View.GONE,
                     )
                 }
+                // WB_SPEC_292：文字色按有效深浅逐个下发，绕开 night 资源。
+                for (viewId in TITLE_TEXT_IDS) views.setTextColor(viewId, if (dark) DARK_TITLE else LIGHT_TITLE)
+                for (viewId in LINE_TEXT_IDS) views.setTextColor(viewId, if (dark) DARK_LINE else LIGHT_LINE)
+                for (viewId in SUB_TEXT_IDS) views.setTextColor(viewId, if (dark) DARK_SUB else LIGHT_SUB)
                 views.setOnClickPendingIntent(R.id.widget_root, openAppIntent(context, id))
                 manager.updateAppWidget(id, views)
             }.onFailure {
@@ -510,16 +512,61 @@ class CourseWidgetProvider : HomeWidgetProvider() {
         /** 磨砂强度键（WB_SPEC_284）：Dart 端 WidgetService.setFrostLevel 写入 */
         private const val KEY_FROST_LEVEL = "widget_frost_level"
 
+        /** 深浅模式键（WB_SPEC_292）：Dart 端 WidgetService.setThemeMode 写入 */
+        private const val KEY_THEME_MODE = "widget_theme_mode"
+
+        private val BG_VIEW_IDS = intArrayOf(
+            R.id.widget_bg_original_light, R.id.widget_bg_glass_light_light,
+            R.id.widget_bg_glass_mid_light, R.id.widget_bg_glass_strong_light,
+            R.id.widget_bg_original_dark, R.id.widget_bg_glass_light_dark,
+            R.id.widget_bg_glass_mid_dark, R.id.widget_bg_glass_strong_dark,
+        )
+        private val FROST_VIEW_IDS = intArrayOf(
+            R.id.widget_frost_light_light, R.id.widget_frost_mid_light,
+            R.id.widget_frost_strong_light, R.id.widget_frost_light_dark,
+            R.id.widget_frost_mid_dark, R.id.widget_frost_strong_dark,
+        )
+        private val TITLE_TEXT_IDS = intArrayOf(
+            R.id.widget_header_left, R.id.widget_name_1, R.id.widget_name_2,
+            R.id.widget_name_3, R.id.widget_name_4,
+        )
+        private val LINE_TEXT_IDS = intArrayOf(
+            R.id.widget_header_right, R.id.widget_start_1, R.id.widget_end_1,
+            R.id.widget_start_2, R.id.widget_end_2, R.id.widget_start_3,
+            R.id.widget_end_3, R.id.widget_start_4, R.id.widget_end_4,
+        )
+        private val SUB_TEXT_IDS = intArrayOf(
+            R.id.widget_empty, R.id.widget_sub_1, R.id.widget_sub_2,
+            R.id.widget_sub_3, R.id.widget_sub_4, R.id.widget_footer,
+            R.id.widget_notes,
+        )
+
+        // 文字色与 Dart WidgetTextColors / values colors 对齐，改一处同步。
+        private const val LIGHT_TITLE = 0xFF1A1A1A.toInt()
+        private const val LIGHT_LINE = 0xFF333333.toInt()
+        private const val LIGHT_SUB = 0xFF555555.toInt()
+        private const val DARK_TITLE = 0xFFEAE6E0.toInt()
+        private const val DARK_LINE = 0xFFB8B4AE.toInt()
+        private const val DARK_SUB = 0xFFA8A29E.toInt()
+
+        /** 有效深浅单一解析（WB_SPEC_292）：固定档压过系统，跟随读系统。 */
+        internal fun effectiveDark(mode: String?, systemNight: Boolean): Boolean =
+            when (mode) {
+                "light" -> false
+                "dark" -> true
+                else -> systemNight
+            }
+
         /**
          * 样式预设 → 背景 drawable（WB_SPEC_281）：原版为默认，
          * 无键 / 未知值一律回原版，绝不因脏数据变黑框。
          * 存储值与 Dart 端 WidgetStylePreset.storageValue 对齐。
          */
-        internal fun presetBgViewId(preset: String?): Int = when (preset) {
-            "glass_light" -> R.id.widget_bg_glass_light
-            "glass_mid" -> R.id.widget_bg_glass_mid
-            "glass_strong" -> R.id.widget_bg_glass_strong
-            else -> R.id.widget_bg_original
+        internal fun presetBgViewId(preset: String?, dark: Boolean): Int = when (preset) {
+            "glass_light" -> if (dark) R.id.widget_bg_glass_light_dark else R.id.widget_bg_glass_light_light
+            "glass_mid" -> if (dark) R.id.widget_bg_glass_mid_dark else R.id.widget_bg_glass_mid_light
+            "glass_strong" -> if (dark) R.id.widget_bg_glass_strong_dark else R.id.widget_bg_glass_strong_light
+            else -> if (dark) R.id.widget_bg_original_dark else R.id.widget_bg_original_light
         }
 
         /**
@@ -539,15 +586,15 @@ class CourseWidgetProvider : HomeWidgetProvider() {
          * 原版 / 关闭 / 未知值回 null（隐藏覆盖层）；无键默认中档。
          * 存储值与 Dart 端 WidgetFrostLevel.storageValue 对齐。
          */
-        internal fun frostViewId(preset: String?, frost: String?): Int? {
+        internal fun frostViewId(preset: String?, frost: String?, dark: Boolean): Int? {
             if (preset != "glass_light" && preset != "glass_mid" && preset != "glass_strong") {
                 return null
             }
             return when (frost) {
                 "off" -> null
-                "light" -> R.id.widget_frost_light
-                "strong" -> R.id.widget_frost_strong
-                else -> R.id.widget_frost_mid
+                "light" -> if (dark) R.id.widget_frost_light_dark else R.id.widget_frost_light_light
+                "strong" -> if (dark) R.id.widget_frost_strong_dark else R.id.widget_frost_strong_light
+                else -> if (dark) R.id.widget_frost_mid_dark else R.id.widget_frost_mid_light
             }
         }
 

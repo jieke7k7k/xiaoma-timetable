@@ -165,7 +165,7 @@ void main() {
 
     testWidgets('286 栅格标签齐全，一键添加不支持时弹手动说明', (tester) async {
       await pumpPage(tester);
-      expect(find.text('预览深浅'), findsOneWidget);
+      expect(find.text('深浅模式'), findsOneWidget);
       expect(find.text('玻璃档位'), findsOneWidget);
       expect(find.text('磨砂强度'), findsOneWidget);
       expect(find.text('添加到桌面'), findsOneWidget);

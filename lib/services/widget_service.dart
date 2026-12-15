@@ -179,6 +179,33 @@ class WidgetService {
     }
   }
 
+  /// 当前深浅模式（WB_SPEC_292）：无键 / 未知值 / 读失败回跟随系统。
+  Future<WidgetThemeMode> themeMode() async {
+    try {
+      final raw = await HomeWidget.getWidgetData<String>('widget_theme_mode');
+      return WidgetThemeMode.fromStorageValue(raw);
+    } catch (e) {
+      debugPrint('读取小部件深浅模式失败（按跟随系统）：$e');
+      return WidgetThemeMode.system;
+    }
+  }
+
+  /// 切换深浅模式（WB_SPEC_292）：写偏好后立即 updateWidget。
+  Future<void> setThemeMode(WidgetThemeMode mode) async {
+    try {
+      await HomeWidget.saveWidgetData<String>(
+        'widget_theme_mode',
+        mode.storageValue,
+      );
+      await HomeWidget.updateWidget(
+        name: _androidWidgetName,
+        qualifiedAndroidName: _qualifiedAndroidName,
+      );
+    } catch (e) {
+      debugPrint('切换小部件深浅模式失败：$e');
+    }
+  }
+
   /// 一键添加小部件是否受当前启动器支持（WB_SPEC_286）。
   Future<bool> isPinSupported() async {
     try {

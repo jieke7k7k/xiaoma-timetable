@@ -1151,8 +1151,8 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
   /// 点选写入中锁（WB_SPEC_281）：防快速连点导致桌面停在中间档。
   bool _isUpdating = false;
 
-  /// 预览深浅；null = 跟随 App 当前主题，点过切换后固定。
-  bool? _previewDark;
+  /// 深浅模式（WB_SPEC_292）；null = 还在读。
+  WidgetThemeMode? _themeMode;
 
   @override
   void initState() {
@@ -1165,6 +1165,10 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
     WidgetService.instance.frostLevel().then((level) {
       if (!mounted) return;
       setState(() => _frost = level);
+    });
+    WidgetService.instance.themeMode().then((mode) {
+      if (!mounted) return;
+      setState(() => _themeMode = mode);
     });
   }
 
@@ -1199,6 +1203,21 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
     }
   }
 
+  /// 点选深浅模式：与预设同款乐观更新 + 写入锁（WB_SPEC_292）。
+  Future<void> _selectThemeMode(WidgetThemeMode mode) async {
+    if (_isUpdating || mode == _themeMode) return;
+    AppHaptics.select();
+    setState(() {
+      _themeMode = mode;
+      _isUpdating = true;
+    });
+    try {
+      await WidgetService.instance.setThemeMode(mode);
+    } finally {
+      if (mounted) setState(() => _isUpdating = false);
+    }
+  }
+
   void _reloadStatus() {
     if (!mounted) return;
     setState(() {
@@ -1219,11 +1238,12 @@ class _WidgetSettingsPageState extends State<WidgetSettingsPage> {
           _WidgetStyleSection(
             preset: _preset,
             frost: _frost,
+            themeMode: _themeMode,
             isUpdating: _isUpdating,
-            previewDark: _previewDark ?? scheme.brightness == Brightness.dark,
+            systemDark: scheme.brightness == Brightness.dark,
             onPresetChanged: _selectPreset,
             onFrostChanged: _selectFrost,
-            onPreviewDarkChanged: (v) => setState(() => _previewDark = v),
+            onThemeModeChanged: _selectThemeMode,
           ),
           const _PinWidgetButton(),
           Divider(
@@ -1323,11 +1343,12 @@ class _WidgetStyleSection extends StatelessWidget {
   const _WidgetStyleSection({
     required this.preset,
     required this.frost,
+    required this.themeMode,
     required this.isUpdating,
-    required this.previewDark,
+    required this.systemDark,
     required this.onPresetChanged,
     required this.onFrostChanged,
-    required this.onPreviewDarkChanged,
+    required this.onThemeModeChanged,
   });
 
   /// 当前预设；null = 还在读，整区等高占位防选中态闪跳。
@@ -1339,12 +1360,15 @@ class _WidgetStyleSection extends StatelessWidget {
   /// 写入中锁：true 时四档选项禁用，防快速连点竞态。
   final bool isUpdating;
 
-  /// 预览按深色还是浅色渲染。
-  final bool previewDark;
+  /// 深浅模式；null = 还在读。
+  final WidgetThemeMode? themeMode;
+
+  /// 系统当前是否深色（跟随档预览用）。
+  final bool systemDark;
 
   final ValueChanged<WidgetStylePreset> onPresetChanged;
   final ValueChanged<WidgetFrostLevel> onFrostChanged;
-  final ValueChanged<bool> onPreviewDarkChanged;
+  final ValueChanged<WidgetThemeMode> onThemeModeChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -1379,7 +1403,7 @@ class _WidgetStyleSection extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 16),
-              if (preset == null || frost == null)
+              if (preset == null || frost == null || themeMode == null)
                 const SizedBox(
                   height: 280,
                   child: Center(child: CircularProgressIndicator()),
@@ -1388,23 +1412,25 @@ class _WidgetStyleSection extends StatelessWidget {
                 _WidgetStylePreview(
                   preset: preset,
                   frost: frost!,
-                  dark: previewDark,
+                  dark: themeMode!.effectiveDark(systemDark: systemDark),
                 ),
                 const SizedBox(height: 16),
                 _StyleRow(
-                  label: '预览深浅',
-                  child: SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment<bool>(value: false, label: Text('浅色')),
-                      ButtonSegment<bool>(value: true, label: Text('深色')),
+                  label: '深浅模式',
+                  child: SegmentedButton<WidgetThemeMode>(
+                    segments: [
+                      for (final m in WidgetThemeMode.values)
+                        ButtonSegment<WidgetThemeMode>(
+                          value: m,
+                          label: Text(m.label),
+                        ),
                     ],
-                    selected: {previewDark},
+                    selected: {themeMode!},
                     showSelectedIcon: false,
                     style: _segmentedButtonStyle,
-                    onSelectionChanged: (s) {
-                      AppHaptics.select();
-                      onPreviewDarkChanged(s.first);
-                    },
+                    onSelectionChanged: isUpdating
+                        ? null
+                        : (s) => onThemeModeChanged(s.first),
                   ),
                 ),
                 const SizedBox(height: 12),
