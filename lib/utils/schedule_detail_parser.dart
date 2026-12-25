@@ -112,6 +112,15 @@ class ScheduleDetailParser {
   /// 数字#数字：`16#222`。
   static final _roomHashRe = RegExp(r'^\d{1,3}\s*#\s*\d{2,4}$');
 
+  /// 楼号-中文场地：`12-应用化学实验室（一）` / `12-分子生物学实验室`。
+  /// 必须以场地词尾收尾，防「01-计算机导论」这类编号-课名被误认教室
+  /// （g 293 审查 BLOCK #2）。
+  static final _roomNumVenueRe = RegExp(
+    r'^\d{1,3}[-—][\u4e00-\u9fa5]{0,8}'
+    r'(实验室|教室|机房|操场|体育馆|报告厅|中心|场|馆|厅|堂|楼|室)'
+    r'([（(].{1,2}[)）])?$',
+  );
+
   /// 纯中文场地（无数字）：`音乐教室` / `化学实验室` / `田径场` /
   /// `体育馆` / `报告厅`——必须以地点词尾结尾才认，防人名误判。
   static final _roomVenueRe = RegExp(r'^[\u4e00-\u9fa5]{2,6}$');
@@ -175,7 +184,27 @@ class ScheduleDetailParser {
           prevKey = null;
           // 无键裸值：按空白切 token 逐个认。
           for (final token in seg.split(RegExp(r'\s+'))) {
-            final t = token.trim();
+            // 浙师大教务网页版单元格：地点/教师行带图标字形前缀，
+            // 地点行是「主校区(金华)16-102」无键裸值。先剥图标字形，
+            // 再剥校区前缀，剩下的教室号/人名才认得出（2026-12-25 实测）。
+            // 图标字形只剥私有区（PUA）码位，不动合法符号前缀
+            // （g 293 审查 BLOCK #3）。
+            var t = token.trim().replaceAll(
+              RegExp(r'^[\uE000-\uF8FF\uFFFD]+'),
+              '',
+            );
+            // 校区前缀只剥行首的「X校区(城市)」且剥完剩下的确实像教室
+            // 才生效；「主校区教学楼」这类整段是场地名的不截断
+            // （g 293 审查 BLOCK #1）。
+            final campusHead = RegExp(
+              r'^[\u4e00-\u9fa5]{1,4}校区([（(][^)）]{1,4}[)）])?',
+            ).firstMatch(t);
+            if (campusHead != null && campusHead.end < t.length) {
+              final rest = t.substring(campusHead.end);
+              if (RegExp(r'^[0-9A-Za-z]').hasMatch(rest) && _looksLikeRoom(rest)) {
+                t = rest;
+              }
+            }
             if (t.isEmpty) continue;
             if (classroom == null && _looksLikeRoom(t)) {
               classroom = t.replaceAll(' ', '');
@@ -239,14 +268,15 @@ class ScheduleDetailParser {
 
   static bool _looksLikeRoom(String token) {
     final t = token.replaceAll(' ', '');
-    if (t.length < 2 || t.length > 12) return false;
+    if (t.length < 2 || t.length > 16) return false;
     if (_roomDashRe.hasMatch(t) ||
         _roomLetterRe.hasMatch(t) ||
         _roomChineseRe.hasMatch(t) ||
         _roomBuildingRe.hasMatch(t) ||
         _roomBuildingLetterRe.hasMatch(t) ||
         _roomLetterDashRe.hasMatch(t) ||
-        _roomHashRe.hasMatch(t)) {
+        _roomHashRe.hasMatch(t) ||
+        _roomNumVenueRe.hasMatch(t)) {
       return true;
     }
     // 纯中文场地：必须以地点词尾结尾（如音乐教室/田径场/体育馆）。
